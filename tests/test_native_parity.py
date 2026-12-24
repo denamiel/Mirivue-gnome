@@ -242,3 +242,59 @@ class NativeParityTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class SelectionAndArchiveTests(unittest.TestCase):
+    setUpClass = classmethod(NativeParityTests.setUpClass.__func__)
+    setUp = NativeParityTests.setUp
+    tearDown = NativeParityTests.tearDown
+
+    def test_pattern_and_atomic_inversion_on_visible_gio_rows(self):
+        for name in ('été-1.txt', 'été-2.txt', 'été-12.txt', '.hidden.txt', 'été-3.TXT'):
+            (self.folder / name).touch()
+        pane = self.window.active
+        pane.open_remote(Gio.File.new_for_path(str(self.folder)))
+        until(lambda: not pane.remote_model.is_loading() and pane.selection.get_n_items() == 4)
+        signals = []
+        pane.selection.connect('selection-changed', lambda *_: signals.append(True))
+        with patch('mirivue_gtk4.app.dialogs.text_input') as prompt:
+            self.window.lookup_action('select-pattern').activate(None)
+            apply = prompt.call_args.args[-1]
+        apply('été-?.txt')
+        self.assertEqual({item.name for item in pane.selected()}, {'été-1.txt', 'été-2.txt'})
+        self.assertEqual(len(signals), 1)
+        self.window.lookup_action('invert-selection').activate(None)
+        self.assertEqual({item.name for item in pane.selected()}, {'été-12.txt', 'été-3.TXT'})
+        self.assertEqual(len(signals), 2)
+        apply('*.absent')
+        self.assertFalse(pane.selected())
+        pane.open_remote(Gio.File.new_for_path(str(self.folder)))
+        until(lambda: not pane.remote_model.is_loading() and pane.selection.get_n_items() == 4)
+        apply('*')
+        self.assertFalse(pane.selected())
+
+    def test_local_archive_context_actions(self):
+        from zipfile import ZipFile
+
+        def actions(menu):
+            for index in range(menu.get_n_items()):
+                action = menu.get_item_attribute_value(index, 'action', None)
+                if action:
+                    yield action.unpack()
+                for link in ('section', 'submenu'):
+                    child = menu.get_item_link(index, link)
+                    if child:
+                        yield from actions(child)
+
+        archive = self.folder / 'sample.zip'
+        with ZipFile(archive, 'w') as output:
+            output.writestr('example.txt', 'example')
+        pane = self.window.active
+        pane.open(self.folder)
+        until(lambda: pane.selection.get_n_items() == 1)
+        pane.selection.select_item(0, True)
+        available = set(actions(self.window.build_context_menu()))
+        for name in ('archive-create', 'archive-open', 'archive-extract-here',
+                     'archive-extract-to', 'archive-extract-trash'):
+            self.assertIn('win.' + name, available)
+            self.assertIsNotNone(self.window.lookup_action(name))

@@ -76,7 +76,6 @@ class Pane(Gtk.Box):
         self.window = window
         self.folder = Path.home()
         self.remote_file = None
-        self.remote_entries = []
         self.remote_model = None
         self.remote_can_write = False
         self.folder_style_ready = False
@@ -1738,7 +1737,6 @@ class Pane(Gtk.Box):
         self.is_trash = self.is_starred = False
         self.folder_style_ready = False
         self.remote_file = file
-        self.remote_entries = []
         self.items.clear()
         self.store.remove_all()
         network_root = file.get_uri().rstrip('/') == 'network:'
@@ -1777,11 +1775,12 @@ class Pane(Gtk.Box):
                     item.thumbnail = info.get_attribute_byte_string('thumbnail::path') or ''
                     item.thumbnail_visible = bool(item.thumbnail and self.window.state.settings['thumbnails'])
                 replacements.append(item)
+            # DirectoryList delivers batches. Index only the affected URIs.
+            for index in range(position, position + removed):
+                self.items.pop(self.store.get_item(index).file.get_uri(), None)
+            for item in replacements:
+                self.items[item.file.get_uri()] = item
             self.store.splice(position, removed, replacements)
-            self.items = {self.store.get_item(i).file.get_uri(): self.store.get_item(i)
-                          for i in range(self.store.get_n_items())}
-            self.remote_entries = [(item.name, item.file, item.row.is_dir, item.row.sort_values[1],
-                                    item.row.file_icon) for item in self.items.values()]
             if network_root:
                 while (row := self.remote_list.get_row_at_index(0)) is not None:
                     self.remote_list.remove(row)

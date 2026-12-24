@@ -166,6 +166,7 @@ def measure_navigation():
             window.lookup_action('invert-selection').activate(None)
             elapsed = time.monotonic() - started
             assert len(pane.selected()) == 128
+            assert len(signals) == 1, "L’inversion doit être atomique"
             print(f'INVERSION {protocol} 128 lignes {len(signals)} signaux {elapsed:.6f} s', flush=True)
         finally:
             window.shutdown()
