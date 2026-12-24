@@ -121,3 +121,54 @@ with tempfile.TemporaryDirectory() as folder:
     gio_backend.replace(backend.gio.File.new_for_path(str(local)), remote)
     assert (directory / local.name).read_bytes() == local.read_bytes()
     print(f"{protocol} : remplacement sortant abouti — intégrité vérifiée")
+
+
+def measure_navigation():
+    """Measure the installed window on the same local and GVfs directory."""
+    context = backend.glib.MainContext.default()
+
+    def wait(predicate):
+        deadline = time.monotonic() + 45
+        while time.monotonic() < deadline:
+            if predicate():
+                return
+            if not context.iteration(False):
+                time.sleep(.001)
+        raise AssertionError('Délai de chargement dépassé')
+
+    with tempfile.TemporaryDirectory(dir=directory) as data, tempfile.TemporaryDirectory() as state:
+        folder = Path(data)
+        for index in range(4096):
+            (folder / f'file-{index:04}.txt').touch()
+        target = remote_file(folder.name)
+        window = backend.desktop_window(Path(state))
+        try:
+            pane = window.active
+            for label, location in [('local', backend.gio.File.new_for_path(data)), (protocol, target)]:
+                started = time.monotonic()
+                pane.open_remote(location)
+                batches = []
+                pane.remote_model.connect('items-changed', lambda *_: batches.append(len(pane.items)))
+                wait(lambda: not pane.remote_model.is_loading() and pane.sorted.get_n_items() == 4096)
+                elapsed = time.monotonic() - started
+                assert len(pane.items) == 4096
+                assert {item.name for item in pane.items.values()} == {p.name for p in folder.iterdir()}
+                print(f'INVENTAIRE {label} 4096 lignes {len(batches)} lots {elapsed:.3f} s', flush=True)
+            small = folder / 'subset'
+            small.mkdir()
+            for index in range(128):
+                (small / f'{index}.txt').touch()
+            pane.open_remote(target.get_child('subset'))
+            wait(lambda: not pane.remote_model.is_loading() and pane.sorted.get_n_items() == 128)
+            signals = []
+            pane.selection.connect('selection-changed', lambda *_: signals.append(1))
+            started = time.monotonic()
+            window.lookup_action('invert-selection').activate(None)
+            elapsed = time.monotonic() - started
+            assert len(pane.selected()) == 128
+            print(f'INVERSION {protocol} 128 lignes {len(signals)} signaux {elapsed:.6f} s', flush=True)
+        finally:
+            window.shutdown()
+
+
+measure_navigation()
