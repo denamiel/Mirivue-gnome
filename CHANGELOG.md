@@ -1,3 +1,7 @@
+## 1.0.7-rc.1 — testing
+
+- Vérifie avec GIO la validité des miniatures du bureau avant leur réutilisation en secours.
+
 ## 1.0.6 — 25 novembre 2026
 
 - Première livraison stable de la série 1.0.6 pour Mirivue GNOME.
