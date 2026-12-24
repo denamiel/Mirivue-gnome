@@ -23,3 +23,12 @@ widgets publics à intégrer. La coordination des deux panneaux reste dans Miriv
 Pour le cache partagé, demander ensemble [le chemin](https://docs.gtk.org/gio/const.FILE_ATTRIBUTE_THUMBNAIL_PATH.html)
 et [la validité](https://docs.gtk.org/gio/const.FILE_ATTRIBUTE_THUMBNAIL_IS_VALID.html)
 sur le worker existant. Un attribut absent ou une erreur vaut un échec de cache.
+
+## Double panneau
+
+Le rappel de Gio.FileMonitor et la fin des transferts rouvraient les vues
+distantes via open_remote, ce qui activait successivement les panneaux.
+Ces deux appels demandent désormais un rechargement sans activation. La
+navigation explicite conserve le comportement initial. Le test GTK crée un
+fichier dans le dossier surveillé à droite et vérifie que la gauche reste
+active après réception de l’événement et rechargement de Gtk.DirectoryList.

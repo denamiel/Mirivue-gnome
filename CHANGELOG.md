@@ -1,5 +1,6 @@
 ## 1.0.7-rc.1 — testing
 
+- Conserve le panneau actif lors des actualisations GIO automatiques et après transfert.
 - Vérifie avec GIO la validité des miniatures du bureau avant leur réutilisation en secours.
 
 ## 1.0.6 — 25 novembre 2026

@@ -1724,7 +1724,7 @@ class Pane(Gtk.Box):
         if model is not None:
             model.set_file(None)
 
-    def open_remote(self, file, remember=True, keep_search=False):
+    def open_remote(self, file, remember=True, keep_search=False, *, activate=True):
         """GIO inventory displayed through the same native list/grid models."""
         self.stop_remote_listing()
         self.reset_search_for_navigation(keep_search)
@@ -1757,7 +1757,8 @@ class Pane(Gtk.Box):
         if remember:
             self.history = self.history[:self.history_position + 1] + [file.get_uri()]
             self.history_position = len(self.history) - 1
-        self.window.activate_pane(self)
+        if activate:
+            self.window.activate_pane(self)
         model = Gtk.DirectoryList.new(gio_backend.DIRECTORY_ATTRIBUTES, None)
         # GtkDirectoryList's internal monitor can dispose queued query-info
         # events before their callbacks return when a view changes directory.
@@ -1818,7 +1819,7 @@ class Pane(Gtk.Box):
         def reload_directory():
             self.remote_reload_timer = 0
             if not self.closed and generation == self.generation and self.remote_file is not None:
-                self.open_remote(file, False, keep_search=True)
+                self.open_remote(file, False, keep_search=True, activate=False)
             return False
 
         def directory_changed(*_args):

@@ -54,6 +54,21 @@ class NativeFileBehaviorsTests(unittest.TestCase):
             cached, = db.execute('SELECT signature FROM cache WHERE path=?', (str(path),)).fetchone()
         self.assertNotEqual(cached, self.state.signature(path))
 
+    def test_background_gio_reload_keeps_other_pane_active(self):
+        if not self.window.tab_groups[1].get_visible():
+            self.window.toggle_split()
+        left, right = self.window.panes[:2]
+        watched = self.root / "watched"
+        watched.mkdir()
+        right.open_remote(Gio.File.new_for_path(str(watched)))
+        support.until(lambda: not right.remote_model.is_loading())
+        self.window.activate_pane(left)
+        left.view.grab_focus()
+        created = watched / "external.txt"
+        created.touch()
+        support.until(lambda: created.as_uri() in right.items and not right.remote_model.is_loading())
+        self.assertIs(self.window.active, left)
+
     def test_gio_view_updates_automatically_and_navigation_releases_monitor(self):
         pane = self.window.active
         pane.open_remote(Gio.File.new_for_path(str(self.folder)))

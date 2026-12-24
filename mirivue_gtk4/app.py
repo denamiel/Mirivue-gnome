@@ -3036,7 +3036,7 @@ class MirivueWindow(Adw.ApplicationWindow):
                 if remote_refresh:
                     for pane in self.panes:
                         if pane.remote_file is not None and pane.remote_file.get_uri() in remote_refresh:
-                            pane.open_remote(pane.remote_file, False, keep_search=True)
+                            pane.open_remote(pane.remote_file, False, keep_search=True, activate=False)
                 if result.get('archive_removed'):
                     self.touch(result['archive_removed'])
                 if 'duplicates' in result:
