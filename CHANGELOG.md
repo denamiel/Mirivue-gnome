@@ -1,3 +1,9 @@
+## 1.0.7-rc.2 — testing
+
+- Ctrl+S sélectionne les noms visibles par motif dans le panneau actif.
+- Ctrl+Maj+I inverse la sélection en une seule opération GTK.
+- Le chargement GIO indexe chaque lot sans reparcourir tous les fichiers déjà affichés.
+
 ## 1.0.7-rc.1 — testing
 
 - Conserve le panneau actif lors des actualisations GIO automatiques et après transfert.

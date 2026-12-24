@@ -1,2 +1,2 @@
-__version__ = "1.0.7-rc.1"
+__version__ = "1.0.7-rc.2"
 BUILD_REVISION = 'sources'

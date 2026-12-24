@@ -144,7 +144,8 @@ def measure_navigation():
         window = backend.desktop_window(Path(state))
         try:
             pane = window.active
-            for label, location in [('local', backend.gio.File.new_for_path(data)), (protocol, target)]:
+            locations = [('local', backend.gio.File.new_for_path(data)), (protocol, target)]
+            for label, location in locations * 3:
                 started = time.monotonic()
                 pane.open_remote(location)
                 batches = []
@@ -153,7 +154,7 @@ def measure_navigation():
                 elapsed = time.monotonic() - started
                 assert len(pane.items) == 4096
                 assert {item.name for item in pane.items.values()} == {p.name for p in folder.iterdir()}
-                print(f'INVENTAIRE {label} 4096 lignes {len(batches)} lots {elapsed:.3f} s', flush=True)
+                print(f'INVENTAIRE {label} 4096 lignes {len(batches)} lots ancien_index={sum(batches)} index={len(pane.items)} {elapsed:.3f} s', flush=True)
             small = folder / 'subset'
             small.mkdir()
             for index in range(128):
@@ -167,7 +168,7 @@ def measure_navigation():
             elapsed = time.monotonic() - started
             assert len(pane.selected()) == 128
             assert len(signals) == 1, "L’inversion doit être atomique"
-            print(f'INVERSION {protocol} 128 lignes {len(signals)} signaux {elapsed:.6f} s', flush=True)
+            print(f'INVERSION {protocol} 128 lignes {len(signals)} notification {elapsed:.6f} s', flush=True)
         finally:
             window.shutdown()
 
