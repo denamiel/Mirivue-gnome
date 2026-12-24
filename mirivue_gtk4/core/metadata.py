@@ -9,7 +9,8 @@ import json
 import math
 from datetime import datetime, timedelta
 import subprocess
-from .extensions import suggest_extension, fingerprint
+import stat
+from .extensions import suggest_extension, fingerprint, fingerprint_from_stat
 
 EXTENSIONS = set(
     '.mkv .mp4 .m4v .avi .mov .webm .wmv .flv .mpg .mpeg .m2v .ts .mts .m2ts .vob .ogv .3gp .3g2 .divx .asf .mxf .rm .rmvb .f4v .qt'.split()
@@ -374,7 +375,11 @@ def failed(path, error):
 
 def basic_entry(path, is_dir=False):
     row = Video(path, is_dir=is_dir, is_video=False, media_type='folder' if is_dir else 'other')
-    size = None if is_dir else path.stat().st_size
+    # A writer may replace the file between two system calls. Never pair
+    # an older byte count with a newer cache signature. Links still display
+    # the target size while file operations identify the link itself.
+    info = path.lstat()
+    size = None if is_dir else (path.stat() if stat.S_ISLNK(info.st_mode) else info).st_size
     row.values = (
         [path.name, quantity(size, ['o', 'Kio', 'Mio', 'Gio', 'Tio'], 1024)]
         + [''] * 8
@@ -397,7 +402,7 @@ def basic_entry(path, is_dir=False):
         -1,
         -1,
     ]
-    row.file_signature = fingerprint(path)
+    row.file_signature = fingerprint_from_stat(info)
     row.__post_init__()
     update_modification(row)
     return row

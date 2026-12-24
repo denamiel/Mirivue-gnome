@@ -1,3 +1,15 @@
+## 1.0.7-rc.2 — testing
+
+- Corrige une incohérence de taille après modification externe pendant la lecture des métadonnées.
+- Ctrl+S sélectionne les noms visibles par motif dans le panneau actif.
+- Ctrl+Maj+I inverse la sélection en une seule opération GTK.
+- Le chargement GIO indexe chaque lot sans reparcourir tous les fichiers déjà affichés.
+
+## 1.0.7-rc.1 — testing
+
+- Conserve le panneau actif lors des actualisations GIO automatiques et après transfert.
+- Vérifie avec GIO la validité des miniatures du bureau avant leur réutilisation en secours.
+
 ## 1.0.6 — 25 novembre 2026
 
 - Première livraison stable de la série 1.0.6 pour Mirivue GNOME.

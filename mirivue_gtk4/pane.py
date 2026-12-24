@@ -76,7 +76,6 @@ class Pane(Gtk.Box):
         self.window = window
         self.folder = Path.home()
         self.remote_file = None
-        self.remote_entries = []
         self.remote_model = None
         self.remote_can_write = False
         self.folder_style_ready = False
@@ -1724,7 +1723,7 @@ class Pane(Gtk.Box):
         if model is not None:
             model.set_file(None)
 
-    def open_remote(self, file, remember=True, keep_search=False):
+    def open_remote(self, file, remember=True, keep_search=False, *, activate=True):
         """GIO inventory displayed through the same native list/grid models."""
         self.stop_remote_listing()
         self.reset_search_for_navigation(keep_search)
@@ -1738,7 +1737,6 @@ class Pane(Gtk.Box):
         self.is_trash = self.is_starred = False
         self.folder_style_ready = False
         self.remote_file = file
-        self.remote_entries = []
         self.items.clear()
         self.store.remove_all()
         network_root = file.get_uri().rstrip('/') == 'network:'
@@ -1757,7 +1755,8 @@ class Pane(Gtk.Box):
         if remember:
             self.history = self.history[:self.history_position + 1] + [file.get_uri()]
             self.history_position = len(self.history) - 1
-        self.window.activate_pane(self)
+        if activate:
+            self.window.activate_pane(self)
         model = Gtk.DirectoryList.new(gio_backend.DIRECTORY_ATTRIBUTES, None)
         # GtkDirectoryList's internal monitor can dispose queued query-info
         # events before their callbacks return when a view changes directory.
@@ -1776,11 +1775,12 @@ class Pane(Gtk.Box):
                     item.thumbnail = info.get_attribute_byte_string('thumbnail::path') or ''
                     item.thumbnail_visible = bool(item.thumbnail and self.window.state.settings['thumbnails'])
                 replacements.append(item)
+            # DirectoryList delivers batches. Index only the affected URIs.
+            for index in range(position, position + removed):
+                self.items.pop(self.store.get_item(index).file.get_uri(), None)
+            for item in replacements:
+                self.items[item.file.get_uri()] = item
             self.store.splice(position, removed, replacements)
-            self.items = {self.store.get_item(i).file.get_uri(): self.store.get_item(i)
-                          for i in range(self.store.get_n_items())}
-            self.remote_entries = [(item.name, item.file, item.row.is_dir, item.row.sort_values[1],
-                                    item.row.file_icon) for item in self.items.values()]
             if network_root:
                 while (row := self.remote_list.get_row_at_index(0)) is not None:
                     self.remote_list.remove(row)
@@ -1818,7 +1818,7 @@ class Pane(Gtk.Box):
         def reload_directory():
             self.remote_reload_timer = 0
             if not self.closed and generation == self.generation and self.remote_file is not None:
-                self.open_remote(file, False, keep_search=True)
+                self.open_remote(file, False, keep_search=True, activate=False)
             return False
 
         def directory_changed(*_args):

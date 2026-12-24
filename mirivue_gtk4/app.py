@@ -483,6 +483,7 @@ class MirivueWindow(Adw.ApplicationWindow):
             'new-window': lambda: self.new_window(self.active.remote_file or self.active.folder),
             'open-folder-tabs': lambda: self.open_selected_folders(False),
             'open-folder-windows': lambda: self.open_selected_folders(True),
+            'select-pattern': self.select_pattern,
             'invert-selection': self.invert_selection,
             'restore-tab': lambda: self.active.tabs.restore(),
             'close-tab': self.close_tab,
@@ -565,6 +566,7 @@ class MirivueWindow(Adw.ApplicationWindow):
             'new-window': ['<Control>n'],
             'open-folder-tabs': ['<Control>Return'],
             'open-folder-windows': ['<Shift>Return'],
+            'select-pattern': ['<Control>s'],
             'invert-selection': ['<Control><Shift>i'],
             'details': ['<Control>1'],
             'icons': ['<Control>2'],
@@ -635,6 +637,7 @@ class MirivueWindow(Adw.ApplicationWindow):
             'new-window',
             'open-folder-tabs',
             'open-folder-windows',
+            'select-pattern',
             'invert-selection',
             'close-tab',
             'restore-tab',
@@ -1540,7 +1543,10 @@ class MirivueWindow(Adw.ApplicationWindow):
             entries = []
             if self.can_paste() and not self.active.is_starred:
                 entries.append(('Coller', 'paste'))
-            entries += [('Sélectionner tout', 'select-all'), ('Éléments cachés', 'hidden')]
+            entries += [('Sélectionner tout', 'select-all'),
+                        ('Sélectionner par motif…', 'select-pattern'),
+                        ('Inverser la sélection', 'invert-selection'),
+                        ('Éléments cachés', 'hidden')]
             section(entries)
             terminal = Gio.Menu()
             entry = Gio.MenuItem.new(tr('Ouvrir un terminal ici'), 'win.terminal')
@@ -1578,6 +1584,8 @@ class MirivueWindow(Adw.ApplicationWindow):
             menu.append_item(entry)
         if empty:
             menu.append(tr('Sélectionner tout'), 'win.select-all')
+            menu.append(tr('Sélectionner par motif…'), 'win.select-pattern')
+            menu.append(tr('Inverser la sélection'), 'win.invert-selection')
             menu.append(tr('Éléments cachés'), 'win.hidden')
         return menu
 
@@ -1987,13 +1995,33 @@ class MirivueWindow(Adw.ApplicationWindow):
         box.append(button)
         dialog.present()
 
+    def select_pattern(self):
+        pane = self.active
+        generation = pane.generation
+
+        def apply(pattern):
+            if not pattern or pane.closed or pane is not self.active or pane.generation != generation:
+                return
+            matcher = GLib.PatternSpec.new(pattern)
+            selection = pane.selection
+            count = selection.get_n_items()
+            matches = Gtk.Bitset.new_empty()
+            for index in range(count):
+                if matcher.match_string(selection.get_item(index).name):
+                    matches.add(index)
+            if count:
+                selection.set_selection(matches, Gtk.Bitset.new_range(0, count))
+
+        dialogs.text_input(self, tr('Sélectionner par motif…'), '*', apply)
+
     def invert_selection(self):
         selection = self.active.selection
-        for index in range(selection.get_n_items()):
-            if selection.is_selected(index):
-                selection.unselect_item(index)
-            else:
-                selection.select_item(index, False)
+        count = selection.get_n_items()
+        if count:
+            mask = Gtk.Bitset.new_range(0, count)
+            inverted = mask.copy()
+            inverted.difference(selection.get_selection())
+            selection.set_selection(inverted, mask)
 
     def open_selected_folders(self, windows=False):
         for item in self.active.selected():
@@ -3036,7 +3064,7 @@ class MirivueWindow(Adw.ApplicationWindow):
                 if remote_refresh:
                     for pane in self.panes:
                         if pane.remote_file is not None and pane.remote_file.get_uri() in remote_refresh:
-                            pane.open_remote(pane.remote_file, False, keep_search=True)
+                            pane.open_remote(pane.remote_file, False, keep_search=True, activate=False)
                 if result.get('archive_removed'):
                     self.touch(result['archive_removed'])
                 if 'duplicates' in result:
