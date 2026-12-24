@@ -1,0 +1,77 @@
+name: Préversion GNOME 1.0.7-rc.2 uniquement
+on:
+  push:
+    branches: [codex/publication-gnome-1-0-7-rc2]
+    paths: [.github/workflows/testing-107-rc2.yml]
+permissions:
+  contents: read
+  actions: read
+env:
+  SOURCE: 21c599ca2d0b23f72131f44c9aefbde9cff037f9
+  TAG: v1.0.7-rc.2
+jobs:
+  qualify:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.SOURCE }}
+          persist-credentials: false
+      - name: Vérifier les cinq qualifications et les versions
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE"
+          test "$(gh api repos/$GITHUB_REPOSITORY/branches/codex/native-gnome-testing --jq .commit.sha)" = "$SOURCE"
+          for id in 51481532534 51481532398 51481532428 51481523378 51481523345; do
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id" | jq -e --arg sha "$SOURCE" '.head_sha == $sha and .conclusion == "success"' >/dev/null
+          done
+          for job in 159095341119 159095341125 159095341142 159095341152 159095341201; do
+            gh run view 51481523345 --job "$job" --log > "$RUNNER_TEMP/$job.log"
+            grep -F 'Suite GTK Wayland : 20/20 réussis' "$RUNNER_TEMP/$job.log"
+          done
+          python3 packaging/check_release.py --require-license --tag "$TAG"
+          python3 packaging/make_source.py --no-aur
+          gh run download 51481532534 -n rpm-fedora-44 -n rpm-fedora-45 -n arch-package -D dist/packages
+          gh run download 51481532398 -n mirivue-gnome-deb -D dist/deb
+          cd dist
+          echo '052ab747128aefd45094a3b90894f04209faf639589d1067b7776ec6394ffa55  mirivue-gnome-1.0.7-rc.2.tar.gz' | sha256sum -c -
+          (cd deb && sha256sum -c SHA256SUMS)
+          test "$(dpkg-deb -f deb/mirivue-gnome_1.0.7~rc.2-1_all.deb Version)" = '1.0.7~rc.2-1'
+          mkdir testing
+          cp deb/*.deb testing/mirivue-gnome_1.0.7.rc.2-1_all.deb
+          cp *.tar.gz *.sha256 testing/
+          for f in 44 45; do
+            cp "packages/rpm-fedora-$f/mirivue-gnome-1.0.7~rc.2-1.fc$f.noarch.rpm" "testing/mirivue-gnome-1.0.7.rc.2-1.fc$f.noarch.rpm"
+          done
+          cp packages/arch-package/mirivue-gnome-1.0.7rc2-1-any.pkg.tar.zst testing/
+          cd testing
+          sha256sum -c *.sha256
+          sha256sum *.deb *.rpm *.pkg.tar.zst *.tar.gz > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: testing-107
+          path: dist/testing/
+          if-no-files-found: error
+  prerelease:
+    needs: qualify
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: testing-107
+          path: testing
+      - name: Publier en préversion sans changer la stable
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          cd testing
+          sha256sum -c SHA256SUMS
+          test "$(gh api repos/$GITHUB_REPOSITORY/branches/codex/native-gnome-testing --jq .commit.sha)" = "$SOURCE"
+          gh release create "$TAG" --target "$SOURCE" --prerelease --latest=false --title 'Mirivue GNOME 1.0.7-rc.2' --notes 'Ctrl+S sélectionne les noms visibles par motif. Ctrl+Maj+I inverse la sélection en une opération GTK. Les dossiers distants sont indexés par lots. GIO valide les miniatures partagées. Les actualisations distantes et les transferts en arrière-plan préservent le panneau actif. Paquets pour Fedora 44 et 45, Arch et CachyOS, Debian 13 et Ubuntu 24.04 et 26.04. Le paquet remplace la version installée.' ./*
