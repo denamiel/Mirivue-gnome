@@ -1,0 +1,31 @@
+name: Vérifier COPR GNOME testing Fedora 45
+on:
+  push:
+    branches: [codex/copr-gnome-testing]
+    paths: [.github/workflows/verify-copr-testing.yml]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    container: fedora:45
+    steps:
+      - shell: bash
+        run: |
+          set -euo pipefail
+          dnf -y install dnf5-plugins xorg-x11-server-Xvfb xauth dbus-x11
+          dnf -y copr enable pdenams/Mirivue-gnome-testing
+          repo=copr:copr.fedorainfracloud.org:pdenams:Mirivue-gnome-testing
+          for attempt in {1..12}; do
+            if dnf --repo="$repo" --refresh repoquery --qf '%{version}-%{release}' mirivue-gnome | grep -Fx '1.0.7~rc.2-1.fc45'; then break; fi
+            sleep 20
+          done
+          dnf --repo="$repo" download mirivue-gnome
+          rpm --import https://download.copr.fedorainfracloud.org/results/pdenams/Mirivue-gnome-testing/pubkey.gpg
+          rpmkeys --checksig --verbose *.rpm | tee signature
+          grep -Ei 'signature.*OK' signature
+          dnf -y install --refresh mirivue-gnome
+          test "$(rpm -q --qf '%{VERSION}-%{RELEASE}' mirivue-gnome)" = '1.0.7~rc.2-1.fc45'
+          mirivue-gnome --version
+          xvfb-run -a dbus-run-session -- timeout 40 mirivue-gnome --window-smoke-test
+          dnf -y copr disable pdenams/Mirivue-gnome-testing
