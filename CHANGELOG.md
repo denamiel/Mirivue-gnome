@@ -1,5 +1,6 @@
 ## 1.0.7-rc.2 — testing
 
+- Corrige une incohérence de taille après modification externe pendant la lecture des métadonnées.
 - Ctrl+S sélectionne les noms visibles par motif dans le panneau actif.
 - Ctrl+Maj+I inverse la sélection en une seule opération GTK.
 - Le chargement GIO indexe chaque lot sans reparcourir tous les fichiers déjà affichés.

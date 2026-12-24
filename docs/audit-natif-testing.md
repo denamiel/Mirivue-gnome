@@ -139,3 +139,15 @@ PY
 
 Après publication, lancer `mirivue_rpm_github 1.0.7-rc.2` pour tester.
 Pour revenir à la stable depuis cette préversion, lancer `mirivue_rpm_github 1.0.6`.
+
+## Modification externe pendant le chargement local
+
+Un [essai Wayland sur Ubuntu 26.04](https://github.com/denamiel/Mirivue-gnome/actions/runs/51479814658/job/159089693952)
+a expiré en attendant la nouvelle taille. En forçant une écriture entre les
+deux lectures de basic_entry, on reproduit une ligne de 5 octets munie de
+la signature du nouveau fichier de 23 octets. Elle pouvait passer le contrôle
+du cache. Le journal seul ne permet pas de prouver que cette course précise a
+provoqué le délai. Pour un fichier ordinaire, un unique lstat fournit désormais
+taille et signature. Un lien reste identifié par sa propre signature et affiche
+la taille de sa cible. Le test de régression vérifie aussi le refus de la ligne
+périmée par le cache. Le délai du test Wayland reste inchangé.

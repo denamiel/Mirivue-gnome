@@ -1,6 +1,7 @@
 mirivue-gnome (1.0.7~rc.2-1) unstable; urgency=medium
 
   * Sélection par motif GLib, inversion atomique et index GIO incrémental.
+  * Lire taille et signature des fichiers ordinaires sur le même instantané.
 
  -- Mirivue contributors <346808704+denamiel@users.noreply.github.com>  Thu, 24 Dec 2026 01:14:00 +0000
 
