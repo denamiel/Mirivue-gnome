@@ -1,0 +1,36 @@
+name: SRPM GNOME testing Fedora 45
+on:
+  push:
+    branches: [codex/copr-gnome-testing]
+    paths: [.github/workflows/srpm-testing.yml]
+permissions:
+  contents: read
+jobs:
+  srpm:
+    runs-on: ubuntu-24.04
+    container: fedora:45
+    steps:
+      - run: dnf -y install git rpm-build python3
+      - uses: actions/checkout@v4
+        with:
+          ref: 21c599ca2d0b23f72131f44c9aefbde9cff037f9
+          persist-credentials: false
+      - shell: bash
+        run: |
+          set -euo pipefail
+          test "$(rpm -E %fedora)" = 45
+          python3 packaging/check_release.py --require-license --tag v1.0.7-rc.2
+          python3 packaging/make_source.py --no-aur
+          echo '052ab747128aefd45094a3b90894f04209faf639589d1067b7776ec6394ffa55  dist/mirivue-gnome-1.0.7-rc.2.tar.gz' | sha256sum -c -
+          mkdir testing
+          rpmbuild -bs --define "_sourcedir $PWD/dist" --define "_srcrpmdir $PWD/testing" packaging/fedora/mirivue-gnome.spec
+          cd testing
+          test "$(rpm -qp --qf '%{NAME}-%{VERSION}-%{RELEASE}' *.src.rpm)" = 'mirivue-gnome-1.0.7~rc.2-1.fc45'
+          test "$(rpm --eval '%{lua:print(rpm.vercmp("1.0.7~rc.2","1.0.6"))}')" = 1
+          test "$(rpm --eval '%{lua:print(rpm.vercmp("1.0.7~rc.2","1.0.7"))}')" = -1
+          sha256sum *.src.rpm | tee SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mirivue-gnome-testing-f45-srpm
+          path: testing/
+          if-no-files-found: error
