@@ -20,8 +20,10 @@ jobs:
           set -euo pipefail
           test "$(rpm -E %fedora)" = 45
           python3 packaging/check_release.py --require-license --tag v1.0.7-rc.2
-          python3 packaging/make_source.py --no-aur
+          mkdir dist
+          curl -fsSL https://github.com/denamiel/Mirivue-gnome/releases/download/v1.0.7-rc.2/mirivue-gnome-1.0.7-rc.2.tar.gz -o dist/mirivue-gnome-1.0.7-rc.2.tar.gz
           echo '052ab747128aefd45094a3b90894f04209faf639589d1067b7776ec6394ffa55  dist/mirivue-gnome-1.0.7-rc.2.tar.gz' | sha256sum -c -
+          tar -xOf dist/*.tar.gz mirivue-gnome-1.0.7-rc.2/packaging/fedora/mirivue-gnome.spec | cmp - packaging/fedora/mirivue-gnome.spec
           mkdir testing
           rpmbuild -bs --define "_sourcedir $PWD/dist" --define "_srcrpmdir $PWD/testing" packaging/fedora/mirivue-gnome.spec
           cd testing
