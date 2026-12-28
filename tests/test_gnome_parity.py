@@ -25,6 +25,34 @@ class ParityTests(unittest.TestCase):
     def tearDown(self):
         i18n.language = self._previous_language
 
+    def test_external_edit_cannot_pair_old_size_with_new_signature(self):
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / 'external.txt'
+            path.write_bytes(b'first')
+            original = Path.stat
+
+            def change_after_snapshot(target, *args, **kwargs):
+                snapshot = original(target, *args, **kwargs)
+                if target == path and snapshot.st_size == 5:
+                    path.write_bytes(b'updated outside Mirivue')
+                return snapshot
+
+            with patch.object(Path, 'stat', change_after_snapshot):
+                row = basic_entry(path)
+            self.assertEqual(row.sort_values[1], row.file_signature[2])
+            self.assertNotEqual(row.file_signature[2], path.stat().st_size)
+            state = State(Path(root) / 'state')
+            state.put(row)
+            self.assertIsNone(state.read(path))
+            self.assertEqual(basic_entry(path).sort_values[1], path.stat().st_size)
+            link = path.with_name('link')
+            link.symlink_to(path.name)
+            linked = basic_entry(link)
+            self.assertEqual(linked.sort_values[1], path.stat().st_size)
+            self.assertEqual(linked.file_signature[2], link.lstat().st_size)
+
     def test_panel_status_matches_folder_and_file_counts_without_zero_errors(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

@@ -2141,6 +2141,7 @@ def shortcuts(parent):
                         ('Couper', '<Control>x'),
                         ('Coller', '<Control>v'),
                         ('Tout sélectionner', '<Control>a'),
+                        ('Sélectionner par motif…', '<Control>s'),
                         ('Inverser la sélection', '<Control><Shift>i'),
                         ('Nouveau dossier', '<Control><Shift>n'),
                         ('Renommer', 'F2'),

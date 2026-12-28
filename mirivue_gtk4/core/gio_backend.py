@@ -169,32 +169,36 @@ def _remove_own_tree(target):
         )
 
 
+def _entry_manifest(file, cancellable, with_identity=False):
+    Gio = _gio()
+    info = file.query_info(
+        'standard::type,standard::size,standard::symlink-target,time::modified,time::modified-usec,etag::value,id::file,id::filesystem',
+        Gio.FileQueryInfoFlags.NOFOLLOW_SYMLINKS,
+        cancellable,
+    )
+    kind = info.get_file_type()
+    if kind not in (Gio.FileType.DIRECTORY, Gio.FileType.REGULAR, Gio.FileType.SYMBOLIC_LINK):
+        raise ValueError(tr('Type de fichier distant non pris en charge.'))
+    identity = (
+        info.get_attribute_uint64('time::modified'),
+        info.get_attribute_uint32('time::modified-usec'),
+        info.get_attribute_string('etag::value'),
+        info.get_attribute_string('id::file'),
+        info.get_attribute_string('id::filesystem'),
+    ) if with_identity else ()
+    return (kind, info.get_symlink_target() if kind == Gio.FileType.SYMBOLIC_LINK
+            else info.get_size() if kind == Gio.FileType.REGULAR else 0, *identity)
+
+
 def _tree_manifest(root, cancellable, with_identity=False):
     """Describe every entry before publishing or removing a copied tree."""
     Gio = _gio()
     entries = {}
 
     def visit(file, relative):
-        info = file.query_info(
-            'standard::type,standard::size,standard::symlink-target,time::modified,time::modified-usec,etag::value',
-            Gio.FileQueryInfoFlags.NOFOLLOW_SYMLINKS,
-            cancellable,
-        )
-        kind = info.get_file_type()
-        if kind not in (Gio.FileType.DIRECTORY, Gio.FileType.REGULAR, Gio.FileType.SYMBOLIC_LINK):
-            raise ValueError(tr('Type de fichier distant non pris en charge.'))
-        identity = (
-            (
-                info.get_attribute_uint64('time::modified'),
-                info.get_attribute_uint32('time::modified-usec'),
-                info.get_attribute_string('etag::value'),
-            )
-            if with_identity
-            else ()
-        )
-        entries[relative] = (kind, info.get_symlink_target() if kind == Gio.FileType.SYMBOLIC_LINK
-                             else info.get_size() if kind == Gio.FileType.REGULAR else 0, *identity)
-        if kind == Gio.FileType.DIRECTORY:
+        entry = _entry_manifest(file, cancellable, with_identity)
+        entries[relative] = entry
+        if entry[0] == Gio.FileType.DIRECTORY:
             for _, child, _, _ in browse(file, cancellable):
                 visit(child, relative + '/' + child.get_basename())
 
@@ -202,14 +206,39 @@ def _tree_manifest(root, cancellable, with_identity=False):
     return entries
 
 
-def _delete_moved_tree(root, cancellable):
-    """Remove the verified source through GIO, children before parents."""
+def _delete_moved_tree(root, cancellable, before, cancelled=lambda: False):
+    """Remove only entries already inventoried and verified, never new children."""
     Gio = _gio()
-    info = root.query_info('standard::type', Gio.FileQueryInfoFlags.NOFOLLOW_SYMLINKS, cancellable)
-    if info.get_file_type() == Gio.FileType.DIRECTORY:
-        for _, child, _, _ in browse(root, cancellable):
-            _delete_moved_tree(child, cancellable)
-    root.delete(cancellable)
+    children = {}
+    for relative in before:
+        if relative:
+            parent, name = relative.rsplit('/', 1)
+            children.setdefault(parent, []).append(name)
+
+    def check_cancelled():
+        if cancelled():
+            cancellable.cancel()
+            raise InterruptedError()
+
+    def visit(file, relative):
+        check_cancelled()
+        expected = before[relative]
+        actual = _entry_manifest(file, cancellable, True)
+        if actual != expected:
+            raise IOError(tr('La source a changé pendant la copie ; elle est conservée.'))
+        if expected[0] == Gio.FileType.DIRECTORY:
+            for name in children.get(relative, ()):
+                visit(file.get_child(name), relative + '/' + name)
+            check_cancelled()
+            # GFile.delete is not recursive; it refuses a non-empty directory.
+            # Ignore directory timestamps changed by our own deletions; use
+            # backend identity where available and ensure it is a directory.
+            actual = _entry_manifest(file, cancellable, True)
+            if actual[0] != expected[0] or actual[-2:] != expected[-2:]:
+                raise IOError(tr('La source a changé pendant la copie ; elle est conservée.'))
+        file.delete(cancellable)
+
+    visit(root, '')
 
 
 def remove(file, permanent=False, cancelled=lambda: False):
@@ -266,9 +295,11 @@ def transfer(sources, destination, move=False, cancelled=lambda: False, progress
 
         if move:
             try:
-                # GIO can perform its own copy/delete fallback for a regular
-                # file across backends. It reports the result as one move.
-                source.move(target, Gio.FileCopyFlags.NONE, operation, update, None)
+                # A GIO copy/delete fallback writes directly to the final name.
+                # Refuse that fallback: any unsupported native move must stage
+                # the copy on the destination backend before publication.
+                source.move(target, Gio.FileCopyFlags.NO_FALLBACK_FOR_MOVE
+                            | Gio.FileCopyFlags.NOFOLLOW_SYMLINKS, operation, update, None)
                 results.append((source, target, ''))
                 continue
             except Exception as error:
@@ -276,18 +307,18 @@ def transfer(sources, destination, move=False, cancelled=lambda: False, progress
                     raise InterruptedError() from error
                 if target.query_exists(None):
                     raise
-                # Only an unsupported recursive move warrants a staged copy.
-                # Permission, I/O, and network errors must reach the caller.
+                # Only a genuinely unsupported native move warrants staging;
+                # permission, I/O and network errors must still reach the caller.
                 GLib = _glib()
-
-                if not isinstance(error, GLib.Error) or not error.matches(
-                    Gio.io_error_quark(), Gio.IOErrorEnum.WOULD_RECURSE
-                ):
+                if not isinstance(error, GLib.Error):
                     raise
-                kind = source.query_info(
-                    'standard::type', Gio.FileQueryInfoFlags.NOFOLLOW_SYMLINKS, operation
-                ).get_file_type()
-                if kind != Gio.FileType.DIRECTORY:
+                if error.matches(Gio.io_error_quark(), Gio.IOErrorEnum.WOULD_RECURSE):
+                    kind = source.query_info(
+                        'standard::type', Gio.FileQueryInfoFlags.NOFOLLOW_SYMLINKS, operation
+                    ).get_file_type()
+                    if kind != Gio.FileType.DIRECTORY:
+                        raise
+                elif not error.matches(Gio.io_error_quark(), Gio.IOErrorEnum.NOT_SUPPORTED):
                     raise
         before = _tree_manifest(source, operation, True) if move else None
         stage = destination.get_child('.mirivue-transfer-' + uuid.uuid4().hex)
@@ -315,7 +346,7 @@ def transfer(sources, destination, move=False, cancelled=lambda: False, progress
                 if _tree_manifest(source, operation, True) != before:
                     warning = tr('Copie terminée ; la source a changé et a été conservée.')
                 else:
-                    _delete_moved_tree(source, operation)
+                    _delete_moved_tree(source, operation, before, cancelled)
             except Exception:
                 warning = tr(
                     'Copie terminée ; la suppression de la source a échoué. Vérifiez les deux emplacements.'

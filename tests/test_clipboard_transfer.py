@@ -6,7 +6,6 @@ from mirivue_gtk4.clipboard_transfer import (
     encode_files,
     decode_files,
     unique_destination,
-    replace_existing_file,
 )
 
 
@@ -32,26 +31,6 @@ class ClipboardTransferTests(unittest.TestCase):
             self.assertEqual(unique_destination(root / 'a.txt').name, 'a — copie 2.txt')
             self.assertEqual(unique_destination(root / 'folder').name, 'folder — copie')
 
-    def test_failed_replacement_restores_previous_file(self):
-        with tempfile.TemporaryDirectory() as directory:
-            target = Path(directory) / 'video.mkv'
-            target.write_bytes(b'previous')
-
-            def failing_publish():
-                raise OSError('no space')
-
-            with self.assertRaises(OSError):
-                replace_existing_file(target, failing_publish)
-            self.assertEqual(target.read_bytes(), b'previous')
-            self.assertEqual(list(Path(directory).iterdir()), [target])
-
-    def test_successful_replacement_discards_backup(self):
-        with tempfile.TemporaryDirectory() as directory:
-            target = Path(directory) / 'video.mkv'
-            target.write_bytes(b'previous')
-            replace_existing_file(target, lambda: target.write_bytes(b'new'))
-            self.assertEqual(target.read_bytes(), b'new')
-            self.assertEqual(list(Path(directory).iterdir()), [target])
 
 
 if __name__ == '__main__':

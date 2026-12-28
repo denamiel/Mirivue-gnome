@@ -138,6 +138,64 @@ def rename_noreplace(source, target):
     services.rename_no_replace(Path(source), Path(target))
 
 
+def _entry_signature(st, link=''):
+    return (st.st_dev, st.st_ino, st.st_mode, st.st_size, st.st_mtime_ns,
+            link)
+
+
+def _delete_verified_tree(source, before, cancelled):
+    """Unlink only inventory entries; do not discover new children at removal.
+
+    Directory descriptors anchor traversal and reject symlink replacement.
+    An empty-directory removal fails safely if an unlisted child appears.
+    """
+    children = {}
+    for relative in before:
+        if relative != '.':
+            path = Path(relative)
+            children.setdefault(str(path.parent), []).append(path.name)
+
+    def verify(fd, name, expected):
+        st = os.stat(name, dir_fd=fd, follow_symlinks=False)
+        link = os.readlink(name, dir_fd=fd) if stat.S_ISLNK(st.st_mode) else ''
+        if _entry_signature(st, link) != expected:
+            raise OSError(tr('La source a changé pendant la copie. Elle a été conservée ; recommencez.'))
+        return st
+
+    def visit(fd, name, relative):
+        if cancelled():
+            raise InterruptedError()
+        expected = before[relative]
+        st = verify(fd, name, expected)
+        if not stat.S_ISDIR(st.st_mode):
+            os.unlink(name, dir_fd=fd)
+            return
+        flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+        child_fd = os.open(name, flags, dir_fd=fd)
+        try:
+            if _entry_signature(os.fstat(child_fd)) != expected:
+                raise OSError(tr('La source a changé pendant la copie. Elle a été conservée ; recommencez.'))
+            for child in children.get(relative, ()):
+                visit(child_fd, child, str(Path(relative) / child))
+            if cancelled():
+                raise InterruptedError()
+            # Removing the known children changes directory times. Only
+            # identity can be compared now; rmdir is non-recursive and
+            # refuses a directory that contains a newly created entry.
+            current = os.stat(name, dir_fd=fd, follow_symlinks=False)
+            if (current.st_dev, current.st_ino, current.st_mode) != expected[:3]:
+                raise OSError(tr('La source a changé pendant la copie. Elle a été conservée ; recommencez.'))
+            os.rmdir(name, dir_fd=fd)
+        finally:
+            os.close(child_fd)
+
+    parent_fd = os.open(source.parent, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        visit(parent_fd, source.name, '.')
+    finally:
+        os.close(parent_fd)
+
+
 def tree_snapshot(path, cancelled=lambda: False):
     output = {}
 
@@ -147,13 +205,8 @@ def tree_snapshot(path, cancelled=lambda: False):
         st = p.lstat()
         if not (stat.S_ISREG(st.st_mode) or stat.S_ISDIR(st.st_mode) or stat.S_ISLNK(st.st_mode)):
             raise OSError(tr('Ce dossier contient un élément spécial qui ne peut pas être déplacé.'))
-        output[str(p.relative_to(path))] = (
-            st.st_dev,
-            st.st_ino,
-            st.st_mode,
-            st.st_size,
-            st.st_mtime_ns,
-            os.readlink(p) if p.is_symlink() else '',
+        output[str(p.relative_to(path))] = _entry_signature(
+            st, os.readlink(p) if stat.S_ISLNK(st.st_mode) else ''
         )
         if stat.S_ISDIR(st.st_mode):
             for child in p.iterdir():
@@ -241,10 +294,7 @@ def _move_one(
         if copy_only:
             return ''
         try:
-            if source.is_dir() and (not source.is_symlink()):
-                shutil.rmtree(source)
-            else:
-                source.unlink()
+            _delete_verified_tree(source, before, cancelled)
         except OSError:
             return tr(
                 'La copie est disponible à destination, mais la source n’a pas pu être entièrement supprimée. Vérifiez les deux emplacements.'
@@ -296,3 +346,77 @@ def move_one(
         except OSError:
             warning = (warning or '') + tr(' Le compagnon XMP source n’a pas pu être retiré.')
     return warning
+
+def replace_one(source, target, cancelled=lambda: False, progress=lambda text: None,
+                copy_only=False, bytes_progress=lambda done, total: None):
+    """Keep the old destination at its name until a verified copy is ready.
+
+    Source deletion is a separate, post-publication step. A process killed
+    before commit leaves the old destination and original source untouched.
+    """
+    from .file_safety import check_removal
+    from .media import companion, AUDIO_EXT, IMAGE_EXT
+    from .metadata import EXTENSIONS
+
+    source, target = Path(source).absolute(), Path(target).absolute()
+    if source == target or (target.parent.resolve() / target.name == source.parent.resolve() / source.name):
+        raise ValueError(tr('La source et la destination sont identiques.'))
+    if source.is_dir() or target.is_dir():
+        raise IsADirectoryError(str(target))
+    check_removal(target)
+    if not copy_only:
+        check_removal(source)
+    original_source = tree_snapshot(source, cancelled)
+    original_target = tree_snapshot(target, cancelled)
+    source_side, target_side = companion(source), companion(target)
+    has_side = source.suffix.lower() in EXTENSIONS | AUDIO_EXT | IMAGE_EXT and source.is_file() and source_side.is_file()
+    if has_side and (source_side.is_symlink() or exists(target_side)):
+        raise FileExistsError(tr('Conflit de fichier compagnon XMP'))
+    original_side = tree_snapshot(source_side, cancelled) if has_side else None
+    staging = Path(tempfile.mkdtemp(prefix='.mirivue-remplacement-', dir=target.parent))
+    staged = staging / target.name
+    side_published = None
+    committed = False
+    try:
+        move_one(source, staged, cancelled, progress, copy_only=True, bytes_progress=bytes_progress)
+        if cancelled():
+            raise InterruptedError()
+        if tree_snapshot(source, cancelled) != original_source or (has_side and tree_snapshot(source_side, cancelled) != original_side):
+            raise OSError(tr('La source a changé pendant la copie ; elle est conservée.'))
+        if tree_snapshot(target, cancelled) != original_target:
+            raise OSError(tr('La destination a changé pendant la copie.'))
+        if has_side:
+            rename_noreplace(companion(staged), target_side)
+            side_published = tree_snapshot(target_side)
+        if cancelled():
+            raise InterruptedError()
+        if tree_snapshot(target, cancelled) != original_target:
+            raise OSError(tr('La destination a changé pendant la copie.'))
+        # Same-volume atomic rename: the target is old or new, never absent.
+        os.replace(staged, target)
+        committed = True
+        if copy_only:
+            return ''
+        try:
+            # Do not delete the source before the destination directory entry
+            # is durable. A filesystem unable to flush it keeps the source.
+            fd = os.open(target.parent, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+            _delete_verified_tree(source, original_source, cancelled)
+            if has_side:
+                _delete_verified_tree(source_side, original_side, cancelled)
+        except OSError:
+            return tr('La copie est disponible à destination, mais la source n’a pas pu être entièrement supprimée. Vérifiez les deux emplacements.')
+        return ''
+    finally:
+        if not committed and side_published is not None:
+            try:
+                if tree_snapshot(target_side) == side_published:
+                    target_side.unlink()
+            except OSError:
+                pass
+        shutil.rmtree(staging, ignore_errors=True)
+

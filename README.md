@@ -6,7 +6,7 @@ KIO ou KDE.
 
 ## Version et état
 
-**1.0.6** est la version stable de Mirivue GNOME. Elle inclut les correctifs du renommage F2 sous Wayland et de protection du fichier de destination pendant un remplacement GIO.
+Cette branche prépare **1.0.8-rc.1**, une préversion testing qui conserve les améliorations de 1.0.7-rc.2 et ajoute le correctif G-1 de sécurité des déplacements. Elle reste indépendante du circuit stable 1.0.7.
 L’actualisation des dossiers par GIO reste automatique et F5 reste disponible.
 
 La série bêta **1.0** conserve les fonctionnalités de 0.6.24. Les sauvegardes des métadonnées

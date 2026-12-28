@@ -1,7 +1,7 @@
 name: Qualification GNOME Wayland avant stabilisation
 on:
   push:
-    branches: [codex/mirivue-gnome-1-0-6-rc]
+    branches: [codex/mirivue-gnome-1-0-6-rc, codex/native-gnome-testing]
     paths:
       - '.github/workflows/qualification-gnome.yml'
       - 'debian/**'

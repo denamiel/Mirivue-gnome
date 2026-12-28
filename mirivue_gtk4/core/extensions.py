@@ -55,7 +55,10 @@ def suggest_extension(general, current):
 
 
 def fingerprint(path):
-    info = path.lstat()
+    return fingerprint_from_stat(path.lstat())
+
+
+def fingerprint_from_stat(info):
     return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns)
 
 

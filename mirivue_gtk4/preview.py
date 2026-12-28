@@ -24,6 +24,7 @@ except (ValueError, ImportError):
 from .core import persistence, audio_output
 from .core.extensions import fingerprint
 from .i18n import tr
+from .shared_thumbnail import shared_thumbnail
 
 
 def render_pdf_page(path, page_number, target):
@@ -99,13 +100,11 @@ class Thumbnails:
             raise
         except Exception as error:
             logging.getLogger('mirivue-gtk4').warning('Miniature GNOME impossible pour %s : %s', path, error)
-        # Prefer GNOME's shared thumbnails, validating the original modification time.
-        digest = hashlib.md5(path.absolute().as_uri().encode()).hexdigest() + '.png'
-        cache = Path(os.environ.get('XDG_CACHE_HOME', str(Path.home() / '.cache'))) / 'thumbnails'
-        for size in ('large', 'x-large', 'normal'):
-            candidate = cache / size / digest
-            if candidate.is_file() and candidate.stat().st_mtime >= path.stat().st_mtime:
-                return str(candidate)
+        if cancelled():
+            raise InterruptedError()
+        cached = shared_thumbnail(path)
+        if cached and fingerprint(path) == signature:
+            return cached
         if row.media_type == 'image':
             try:
                 from PIL import Image, ImageOps
