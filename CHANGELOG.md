@@ -1,3 +1,9 @@
+## 1.0.7 — stable, 28 décembre 2026
+
+- Correctif prioritaire G-1 : lors d’un déplacement entre volumes, la suppression de la source ne parcourt plus de nouveaux fichiers apparus après l’inventaire vérifié. Les éléments ajoutés sont conservés et un avertissement est affiché.
+- Vérifications de régression locales, SMB et SFTP.
+- Basée sur la version stable 1.0.6 ; n’intègre pas les nouveautés de la branche testing.
+
 ## 1.0.6 — 25 novembre 2026
 
 - Première livraison stable de la série 1.0.6 pour Mirivue GNOME.
