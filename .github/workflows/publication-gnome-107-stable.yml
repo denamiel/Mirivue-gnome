@@ -1,0 +1,82 @@
+name: Publier Mirivue GNOME 1.0.7 stable
+on:
+  push:
+    branches: [codex/publication-gnome-1-0-7-stable]
+    paths: [.github/workflows/publication-gnome-107-stable.yml]
+permissions:
+  contents: read
+  actions: read
+env:
+  SOURCE: c6d8942108dc727c2529c9d57004104cfceddb4c
+  QUALIFIED: 89c883ddc5d6139abd07fcc6c201f76f89ba698f
+  QUAL_GUI: 646510e415524662e4b6ae85b8f56d75ac505e56
+  TAG: v1.0.7
+jobs:
+  qualify:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.SOURCE }}
+          persist-credentials: false
+      - name: Vérifier les sources et les qualifications
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE"
+          test "$(gh api repos/$GITHUB_REPOSITORY/branches/main --jq .commit.sha)" = "$SOURCE"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$(gh api repos/$GITHUB_REPOSITORY/git/commits/$QUALIFIED --jq .tree.sha)"
+          test "$(gh api repos/$GITHUB_REPOSITORY/compare/$QUALIFIED...$QUAL_GUI --jq '[.files[].filename]|sort|join(" ")')" = '.github/workflows/qualification-gio.yml .github/workflows/qualification-gnome.yml'
+          for id in 52340864517 52340864563 52340864673; do
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id" | jq -e --arg sha "$QUALIFIED" '.head_sha == $sha and .conclusion == "success"' >/dev/null
+          done
+          for id in 52340906946 52340907031; do
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id" | jq -e --arg sha "$QUAL_GUI" '.head_sha == $sha and .conclusion == "success"' >/dev/null
+          done
+          gh api repos/$GITHUB_REPOSITORY/actions/runs/52351020891 | jq -e '.conclusion == "success"' >/dev/null
+          gh api repos/$GITHUB_REPOSITORY/releases/tags/v1.0.8-rc.1 | jq -e '.prerelease and (.draft|not)' >/dev/null
+          python3 packaging/check_release.py --require-license --tag "$TAG"
+          python3 packaging/make_source.py --no-aur
+          gh run download 52340864517 -n rpm-fedora-44 -n rpm-fedora-45 -n arch-package -D dist/packages
+          gh run download 52340864563 -n mirivue-gnome-deb -D dist/deb
+          cd dist
+          (cd deb && sha256sum -c SHA256SUMS)
+          test "$(dpkg-deb -f deb/mirivue-gnome_1.0.7-1_all.deb Version)" = '1.0.7-1'
+          mkdir stable
+          cp deb/mirivue-gnome_1.0.7-1_all.deb stable/
+          cp *.tar.gz *.sha256 stable/
+          for f in 44 45; do
+            cp "packages/rpm-fedora-$f/mirivue-gnome-1.0.7-1.fc$f.noarch.rpm" stable/
+          done
+          cp packages/arch-package/mirivue-gnome-1.0.7-1-any.pkg.tar.zst stable/
+          cd stable
+          sha256sum -c *.sha256
+          sha256sum *.deb *.rpm *.pkg.tar.zst *.tar.gz > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: stable-107
+          path: dist/stable/
+          if-no-files-found: error
+  release:
+    needs: qualify
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: stable-107
+          path: stable
+      - name: Publier les artefacts vérifiés de la base stable
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          cd stable
+          sha256sum -c SHA256SUMS
+          test "$(gh api repos/$GITHUB_REPOSITORY/branches/main --jq .commit.sha)" = "$SOURCE"
+          gh release create "$TAG" --target "$SOURCE" --latest --title 'Mirivue GNOME 1.0.7' --notes 'Correctifs de fiabilité de la version stable : préserve les fichiers ajoutés pendant un déplacement ; évite la publication d’un transfert tronqué lorsque la copie est interrompue ; remplace atomiquement les fichiers locaux après vérification ; protège les annulations groupées jusqu’au traitement du dernier résultat. Qualifications Wayland et SMB/SFTP réussies. Les paquets Fedora 44/45, Arch/CachyOS et Debian/Ubuntu proviennent des validations CI. Cette version ne porte pas les fonctionnalités testing.' ./*
+          gh release view "$TAG" --json url,assets,isPrerelease
