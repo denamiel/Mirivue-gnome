@@ -1,3 +1,9 @@
+## 1.0.8 — stable, 29 décembre 2026 (candidat)
+
+- Rétablir le remplacement par renommage atomique sur un même volume, sans copie intermédiaire (R-1). La copie vérifiée reste utilisée entre volumes et pour les opérations avec compagnon XMP.
+- Synchroniser le répertoire de destination avant suppression de l’original lors d’un déplacement vérifié entre volumes ; conserver la source si la synchronisation échoue.
+- Conserver les protections G-1, G-2 et G-3 et les tests d’interruption.
+
 ## 1.0.7 — stable, 28 décembre 2026
 
 - Correctif prioritaire G-1 : lors d’un déplacement entre volumes, la suppression de la source ne parcourt plus de nouveaux fichiers apparus après l’inventaire vérifié. Les éléments ajoutés sont conservés et un avertissement est affiché.
