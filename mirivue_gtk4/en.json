@@ -1429,5 +1429,9 @@
   "Le fichier a changé pendant la sauvegarde ; original conservé.": "The file changed during backup; original preserved.",
   "Sauvegarde remplacée pendant la publication.": "The backup was replaced during publication.",
   "Sauvegarde modifiée pendant la publication.": "The backup changed during publication.",
-  "Majuscule au début des mots": "Capitalize words"
+  "Majuscule au début des mots": "Capitalize words",
+  " Le compagnon XMP source a été conservé.": " The source XMP sidecar was kept.",
+  "La source ou la destination a changé ; opération interrompue.": "The source or destination changed; operation stopped.",
+  "Le remplacement a été réalisé, mais la synchronisation du système de fichiers n’a pas pu être confirmée.": "Replacement completed, but filesystem synchronization could not be confirmed.",
+  "Le remplacement a été réalisé, mais un élément existe de nouveau à la source. Il a été conservé.": "Replacement completed, but an item exists again at the source. It was kept."
 }
