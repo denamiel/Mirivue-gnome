@@ -6,7 +6,7 @@ KIO ou KDE.
 
 ## Version et état
 
-Cette branche prépare **1.0.8-rc.1**, une préversion testing qui conserve les améliorations de 1.0.7-rc.2 et ajoute le correctif G-1 de sécurité des déplacements. Elle reste indépendante du circuit stable 1.0.7.
+Cette branche prépare **1.0.9-rc.1**, une préversion testing distincte du circuit stable 1.0.8. Elle conserve les protections de 1.0.8-rc.1 et rétablit le remplacement atomique sans recopie sur un même volume.
 L’actualisation des dossiers par GIO reste automatique et F5 reste disponible.
 
 La série bêta **1.0** conserve les fonctionnalités de 0.6.24. Les sauvegardes des métadonnées
