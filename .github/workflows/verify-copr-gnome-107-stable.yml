@@ -1,0 +1,43 @@
+name: Vérifier COPR GNOME stable 1.0.7
+on:
+  push:
+    branches: [codex/publication-gnome-1-0-7-stable]
+    paths: [.github/workflows/verify-copr-gnome-107-stable.yml]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 22
+    strategy:
+      fail-fast: false
+      matrix:
+        fedora: [44, 45]
+    container: fedora:${{ matrix.fedora }}
+    steps:
+      - name: Vérifier la distribution signée et démarrer la fenêtre
+        shell: bash
+        env:
+          FEDORA: ${{ matrix.fedora }}
+        run: |
+          set -euo pipefail
+          dnf -y install dnf5-plugins xorg-x11-server-Xvfb xauth dbus-x11
+          dnf -y copr enable pdenams/mirivue-gnome
+          repo=copr:copr.fedorainfracloud.org:pdenams:mirivue-gnome
+          found=0
+          for attempt in {1..30}; do
+            dnf --repo="$repo" --refresh repoquery --qf '%{name} %{epoch} %{version} %{release} %{arch}' mirivue-gnome | tee repo-versions
+            if grep -F "1.0.7 1.fc$FEDORA noarch" repo-versions; then found=1; break; fi
+            sleep 20
+          done
+          test "$found" = 1
+          dnf --repo="$repo" download "mirivue-gnome-1.0.7-1.fc$FEDORA.noarch"
+          test "$(rpm -qp --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}' ./*.rpm)" = "mirivue-gnome-1.0.7-1.fc$FEDORA.noarch"
+          rpm --import https://download.copr.fedorainfracloud.org/results/pdenams/mirivue-gnome/pubkey.gpg
+          rpmkeys --checksig --verbose *.rpm | tee signature
+          grep -Ei 'signature.*OK' signature
+          dnf -y install ./*.rpm
+          test "$(rpm -q --qf '%{VERSION}-%{RELEASE}' mirivue-gnome)" = "1.0.7-1.fc$FEDORA"
+          mirivue-gnome --version
+          xvfb-run -a dbus-run-session -- timeout 40 mirivue-gnome --window-smoke-test
+          echo "COPR STABLE 1.0.7 Fedora $FEDORA : dépôt, signature, installation et fenêtre validés"
