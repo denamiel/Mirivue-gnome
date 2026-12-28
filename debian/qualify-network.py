@@ -36,9 +36,13 @@ def remote_file(name):
             mount.query_info("standard::type", backend.gio.FileQueryInfoFlags.NONE, None)
             return mount.get_child(name)
         except backend.glib.Error as error:
-            if attempt == 79 or not error.matches(
-                backend.gio.io_error_quark(), backend.gio.IOErrorEnum.NOT_MOUNTED
-            ):
+            # The deliberately disconnected GVfs backend can be closing or
+            # unmounting when the next independent fixture mounts its share.
+            # Retry only this read-only setup, not the tested transfer.
+            transient = [getattr(backend.gio.IOErrorEnum, name) for name in
+                         ('NOT_MOUNTED', 'CLOSED', 'CONNECTION_CLOSED', 'NOT_CONNECTED')
+                         if hasattr(backend.gio.IOErrorEnum, name)]
+            if attempt == 79 or not any(error.matches(backend.gio.io_error_quark(), code) for code in transient):
                 raise
             time.sleep(0.1)
 

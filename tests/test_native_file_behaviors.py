@@ -104,7 +104,8 @@ class NativeFileBehaviorsTests(unittest.TestCase):
         source = self.folder / 'dangling'
         source.symlink_to(self.folder / 'missing')
         self.window.set_file_clipboard([source], True)
-        job = SimpleNamespace(state='failed')
+        from mirivue_gtk4.backend import Job
+        job = Job('Test', (source,), lambda *_: None, analysis=False, state='failed')
         self.window.pending_cut_jobs.append((job, [source], self.window.clipboard_provider))
         self.window.tick()
         self.assertEqual(self.window.clipboard_paths, [source])
@@ -118,9 +119,9 @@ class NativeFileBehaviorsTests(unittest.TestCase):
         self.window.create_file_links([file], Gio.File.new_for_path(str(self.folder)))
         from mirivue_gtk4.i18n import trf
         link = self.folder / trf('Lien vers \x1f0\x1f', source.name)
-        support.until(lambda: link.is_symlink() and bool(self.window.undo_manager.undo_stack))
+        support.until(lambda: link.is_symlink() and self.window.lookup_action('undo-file').get_enabled())
         self.window.reverse_file_operation(False)
-        support.until(lambda: not link.is_symlink() and bool(self.window.undo_manager.redo_stack))
+        support.until(lambda: not link.is_symlink() and self.window.lookup_action('redo-file').get_enabled())
         self.assertEqual(source.read_text(), 'keep original')
         self.window.reverse_file_operation(True)
         support.until(lambda: link.is_symlink())
@@ -179,10 +180,10 @@ class NativeFileBehaviorsTests(unittest.TestCase):
         for path in paths:
             path.write_text(path.name)
         self.window.transfer(paths, destination, copy=True)
-        support.until(lambda: len(self.window.undo_manager.undo_stack) == 1 and not self.window.paths_busy(paths))
+        support.until(lambda: len(self.window.undo_manager.undo_stack) == 1 and self.window.lookup_action('undo-file').get_enabled())
         self.window.reverse_file_operation(False)
         support.until(lambda: not any((destination / path.name).exists() for path in paths))
-        support.until(lambda: bool(self.window.undo_manager.redo_stack))
+        support.until(lambda: self.window.lookup_action('redo-file').get_enabled())
         self.window.reverse_file_operation(True)
         support.until(lambda: all((destination / path.name).exists() for path in paths))
         self.assertEqual([path.read_text() for path in paths], ['one.txt', 'two.txt'])
