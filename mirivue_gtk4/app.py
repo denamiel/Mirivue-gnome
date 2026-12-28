@@ -49,7 +49,6 @@ from .clipboard_transfer import (
     encode_files,
     decode_files,
     unique_destination,
-    replace_existing_file,
 )
 from . import dialogs
 
@@ -680,8 +679,9 @@ class MirivueWindow(Adw.ApplicationWindow):
         }
         for key, value in values.items():
             self.lookup_action(key).set_state(GLib.Variant('b', value))
-        self.lookup_action('undo-file').set_enabled(bool(self.undo_manager.undo_stack))
-        self.lookup_action('redo-file').set_enabled(bool(self.undo_manager.redo_stack))
+        undo_ready = not any(job.busy and not job.analysis for job in self.jobs.jobs)
+        self.lookup_action('undo-file').set_enabled(undo_ready and bool(self.undo_manager.undo_stack))
+        self.lookup_action('redo-file').set_enabled(undo_ready and bool(self.undo_manager.redo_stack))
         local_folder = (
             self.active.remote_file is None and not self.active.is_trash and not self.active.is_starred
         )
@@ -2378,21 +2378,17 @@ class MirivueWindow(Adw.ApplicationWindow):
         return job
 
     def replace_file(self, path, target, copy, cancelled, report):
-        warning = replace_existing_file(
-            target,
-            lambda: file_moves.move_one(
-                path,
-                target,
-                cancelled,
-                lambda text: report(None, text),
-                copy_only=copy,
-                bytes_progress=lambda done, total: report(done / total if total else None, path.name),
-            ),
+        warning = file_moves.replace_one(
+            path, target, cancelled, lambda text: report(None, text), copy_only=copy,
+            bytes_progress=lambda done, total: report(done / total if total else None, path.name),
         )
         self.state.relocate(path, target, copy or bool(warning))
         return {'source': str(path), 'target': str(target), 'copy': copy, 'warning': warning}
 
     def reverse_file_operation(self, redo):
+        if any(job.busy and not job.analysis for job in self.jobs.jobs):
+            self.notify(tr('Une opération utilise encore ce fichier.'))
+            return
         stack = self.undo_manager.redo_stack if redo else self.undo_manager.undo_stack
         if not stack:
             self.notify(
@@ -2452,7 +2448,7 @@ class MirivueWindow(Adw.ApplicationWindow):
     def paths_busy(self, paths):
         requested = [Path(path).absolute() for path in paths]
         for job in self.jobs.jobs:
-            if job.state not in ('queued', 'running'):
+            if not job.busy:
                 continue
             for current in map(lambda p: Path(p).absolute(), getattr(job, 'locked_paths', job.paths)):
                 for requested_path in requested:
@@ -2977,7 +2973,7 @@ class MirivueWindow(Adw.ApplicationWindow):
         if self.closed:
             return False
         for job, paths, provider in list(self.pending_cut_jobs):
-            if job.state not in ('done', 'failed', 'cancelled'):
+            if job.busy:
                 continue
             self.pending_cut_jobs.remove((job, paths, provider))
             clipboard = self.get_clipboard()
@@ -3008,86 +3004,89 @@ class MirivueWindow(Adw.ApplicationWindow):
                 job, path, result, error = self.jobs.events.get_nowait()
             except queue.Empty:
                 break
-            if error:
-                for pane in self.panes:
-                    item = pane.items.get(str(path))
-                    if item:
-                        item.row.error = error
-                        item.row.values[10] = 'Erreur'
-                        item.pending = ''
-                        item.revision += 1
-            elif isinstance(result, metadata.Video):
-                for pane in self.panes:
-                    item = pane.items.get(str(path))
-                    if item:
-                        item.pending = ''
-                        item.update(result)
-                        pane.update_models()
-            elif isinstance(result, dict):
-                if result.get('warning'):
-                    self.notify(result['warning'])
-                if result.get('undo_unavailable'):
-                    job.undo_unavailable = True
-                    self.undo_manager.discard_group(id(job))
-                for entry in ([] if getattr(job, 'undo_unavailable', False) else result.get('undo_entries', [])):
-                    self.undo_manager.record_prepared(entry, group=id(job))
-                    if hasattr(entry, 'target'):
-                        self.state.relocate(entry.source, entry.target, entry.copy)
-                if result.get('undo_entry') and not getattr(job, 'undo_unavailable', False):
-                    self.undo_manager.record_prepared(result['undo_entry'], group=id(job))
-                elif result.get('undo_record'):
-                    try:
-                        self.undo_manager.record(result['source'], result['target'], result['copy'], group=id(job))
-                    except (OSError, ValueError):
-                        pass
-                if result.get('renamed'):
-                    self.undo_manager.record_rename(result['renamed'])
-                for changed in result.get('reversed_paths', []):
-                    self.touch(changed)
-                for source, target in result.get('renamed', []):
-                    self.touch(source)
-                    self.touch(target)
-                if result.get('archive_entries') is not None:
-                    dialogs.archive_contents(self, Path(result['archive_path']), result['archive_entries'])
-                for target in result.get('extracted', []):
-                    self.touch(target)
-                for target in result.get('gio_changed', []):
-                    self.touch(target)
-                if result.get('gio_move'):
-                    remote = getattr(self, 'remote_clipboard', None)
-                    if remote and self.get_clipboard().get_content() is remote[2]:
-                        self.get_clipboard().set_content(None)
-                        self.remote_clipboard = None
-                    elif self.clipboard_cut and self.get_clipboard().get_content() is self.clipboard_provider:
-                        self.set_file_clipboard([], False)
-                remote_refresh = set(result.get('gio_remote_refresh', []))
-                if remote_refresh:
+            try:
+                if error:
                     for pane in self.panes:
-                        if pane.remote_file is not None and pane.remote_file.get_uri() in remote_refresh:
-                            pane.open_remote(pane.remote_file, False, keep_search=True, activate=False)
-                if result.get('archive_removed'):
-                    self.touch(result['archive_removed'])
-                if 'duplicates' in result:
-                    dialogs.duplicate_results(self, result['duplicates'], result.get('duplicates_root'))
-                if result.get('trash_refresh'):
-                    self.refresh_trash_icon()
-                    self.reload_trash_panes()
-                for key in ('source', 'target'):
-                    if result.get(key):
-                        self.touch(result[key])
-                if result.get('target'):
+                        item = pane.items.get(str(path))
+                        if item:
+                            item.row.error = error
+                            item.row.values[10] = 'Erreur'
+                            item.pending = ''
+                            item.revision += 1
+                elif isinstance(result, metadata.Video):
                     for pane in self.panes:
-                        if pane.folder == Path(result['target']).parent:
-                            pane.restore_selection.add(result['target'])
-            else:
-                self.touch(path)
+                        item = pane.items.get(str(path))
+                        if item:
+                            item.pending = ''
+                            item.update(result)
+                            pane.update_models()
+                elif isinstance(result, dict):
+                    if result.get('warning'):
+                        self.notify(result['warning'])
+                    if result.get('undo_unavailable'):
+                        job.undo_unavailable = True
+                        self.undo_manager.discard_group(id(job))
+                    for entry in ([] if getattr(job, 'undo_unavailable', False) else result.get('undo_entries', [])):
+                        self.undo_manager.record_prepared(entry, group=id(job))
+                        if hasattr(entry, 'target'):
+                            self.state.relocate(entry.source, entry.target, entry.copy)
+                    if result.get('undo_entry') and not getattr(job, 'undo_unavailable', False):
+                        self.undo_manager.record_prepared(result['undo_entry'], group=id(job))
+                    elif result.get('undo_record'):
+                        try:
+                            self.undo_manager.record(result['source'], result['target'], result['copy'], group=id(job))
+                        except (OSError, ValueError):
+                            pass
+                    if result.get('renamed'):
+                        self.undo_manager.record_rename(result['renamed'])
+                    for changed in result.get('reversed_paths', []):
+                        self.touch(changed)
+                    for source, target in result.get('renamed', []):
+                        self.touch(source)
+                        self.touch(target)
+                    if result.get('archive_entries') is not None:
+                        dialogs.archive_contents(self, Path(result['archive_path']), result['archive_entries'])
+                    for target in result.get('extracted', []):
+                        self.touch(target)
+                    for target in result.get('gio_changed', []):
+                        self.touch(target)
+                    if result.get('gio_move'):
+                        remote = getattr(self, 'remote_clipboard', None)
+                        if remote and self.get_clipboard().get_content() is remote[2]:
+                            self.get_clipboard().set_content(None)
+                            self.remote_clipboard = None
+                        elif self.clipboard_cut and self.get_clipboard().get_content() is self.clipboard_provider:
+                            self.set_file_clipboard([], False)
+                    remote_refresh = set(result.get('gio_remote_refresh', []))
+                    if remote_refresh:
+                        for pane in self.panes:
+                            if pane.remote_file is not None and pane.remote_file.get_uri() in remote_refresh:
+                                pane.open_remote(pane.remote_file, False, keep_search=True, activate=False)
+                    if result.get('archive_removed'):
+                        self.touch(result['archive_removed'])
+                    if 'duplicates' in result:
+                        dialogs.duplicate_results(self, result['duplicates'], result.get('duplicates_root'))
+                    if result.get('trash_refresh'):
+                        self.refresh_trash_icon()
+                        self.reload_trash_panes()
+                    for key in ('source', 'target'):
+                        if result.get(key):
+                            self.touch(result[key])
+                    if result.get('target'):
+                        for pane in self.panes:
+                            if pane.folder == Path(result['target']).parent:
+                                pane.restore_selection.add(result['target'])
+                else:
+                    self.touch(path)
+            finally:
+                job.result_applied()
         self.sync_toggle_actions()
         try:
             self.record_history()
         except OSError as error:
             self.state.settings['history'] = False
             self.notify(str(error))
-        busy = [j for j in self.jobs.jobs if j.state in ('queued', 'running')]
+        busy = [j for j in self.jobs.jobs if j.busy]
         running = next((j for j in busy if j.state == 'running'), None)
         self.progress.set_visible(bool(busy))
         self.compact_progress.set_visible(bool(busy) and collapsed)
@@ -3115,7 +3114,7 @@ class MirivueWindow(Adw.ApplicationWindow):
             return
         changed = False
         for job in self.jobs.jobs:
-            if job.state not in ('queued', 'running') and id(job) not in self.recorded_jobs:
+            if not job.busy and id(job) not in self.recorded_jobs:
                 self.recorded_jobs.add(id(job))
                 self.past_jobs.append(
                     dict(title=job.title, state=job.state, paths=list(map(str, job.paths)), errors=job.errors)
@@ -3130,7 +3129,7 @@ class MirivueWindow(Adw.ApplicationWindow):
     def clear_history(self):
         self.past_jobs = []
         self.history_path.unlink(missing_ok=True)
-        self.jobs.jobs[:] = [job for job in self.jobs.jobs if job.state in ('queued', 'running')]
+        self.jobs.jobs[:] = [job for job in self.jobs.jobs if job.busy]
 
     def record_playback(self, path):
         if not self.state.settings['playback_history']:
@@ -3181,7 +3180,7 @@ class MirivueWindow(Adw.ApplicationWindow):
         return False
 
     def request_quit(self):
-        busy = any(j.state in ('queued', 'running') for j in self.jobs.jobs)
+        busy = any(j.busy for j in self.jobs.jobs)
         if busy:
             dialogs.confirm(
                 self,
@@ -3195,7 +3194,7 @@ class MirivueWindow(Adw.ApplicationWindow):
     def close_requested(self, *_):
         if self.closed:
             return False
-        if any(j.state in ('queued', 'running') for j in self.jobs.jobs):
+        if any(j.busy for j in self.jobs.jobs):
             # Keep the registered window and its workers alive without
             # requiring AppIndicator or cancelling queued operations.
             self.set_visible(False)
@@ -3218,7 +3217,7 @@ class MirivueWindow(Adw.ApplicationWindow):
             self._background_close_timer = 0
             self.get_application().withdraw_notification('background-operations')
             return False
-        if any(j.state in ('queued', 'running') for j in self.jobs.jobs):
+        if any(j.busy for j in self.jobs.jobs):
             return True
         self._background_close_timer = 0
         application = self.get_application()

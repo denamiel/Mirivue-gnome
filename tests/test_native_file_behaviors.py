@@ -104,7 +104,8 @@ class NativeFileBehaviorsTests(unittest.TestCase):
         source = self.folder / 'dangling'
         source.symlink_to(self.folder / 'missing')
         self.window.set_file_clipboard([source], True)
-        job = SimpleNamespace(state='failed')
+        from mirivue_gtk4.backend import Job
+        job = Job('Test', (source,), lambda *_: None, analysis=False, state='failed')
         self.window.pending_cut_jobs.append((job, [source], self.window.clipboard_provider))
         self.window.tick()
         self.assertEqual(self.window.clipboard_paths, [source])
@@ -118,9 +119,9 @@ class NativeFileBehaviorsTests(unittest.TestCase):
         self.window.create_file_links([file], Gio.File.new_for_path(str(self.folder)))
         from mirivue_gtk4.i18n import trf
         link = self.folder / trf('Lien vers \x1f0\x1f', source.name)
-        support.until(lambda: link.is_symlink() and bool(self.window.undo_manager.undo_stack))
+        support.until(lambda: link.is_symlink() and self.window.lookup_action('undo-file').get_enabled())
         self.window.reverse_file_operation(False)
-        support.until(lambda: not link.is_symlink() and bool(self.window.undo_manager.redo_stack))
+        support.until(lambda: not link.is_symlink() and self.window.lookup_action('redo-file').get_enabled())
         self.assertEqual(source.read_text(), 'keep original')
         self.window.reverse_file_operation(True)
         support.until(lambda: link.is_symlink())
@@ -179,13 +180,48 @@ class NativeFileBehaviorsTests(unittest.TestCase):
         for path in paths:
             path.write_text(path.name)
         self.window.transfer(paths, destination, copy=True)
-        support.until(lambda: len(self.window.undo_manager.undo_stack) == 1 and not self.window.paths_busy(paths))
+        support.until(lambda: len(self.window.undo_manager.undo_stack) == 1 and self.window.lookup_action('undo-file').get_enabled())
         self.window.reverse_file_operation(False)
         support.until(lambda: not any((destination / path.name).exists() for path in paths))
-        support.until(lambda: bool(self.window.undo_manager.redo_stack))
+        support.until(lambda: self.window.lookup_action('redo-file').get_enabled())
         self.window.reverse_file_operation(True)
         support.until(lambda: all((destination / path.name).exists() for path in paths))
         self.assertEqual([path.read_text() for path in paths], ['one.txt', 'two.txt'])
+
+    def test_grouped_undo_waits_for_last_gui_result(self):
+        import threading
+        import time
+        from mirivue_gtk4.core import file_moves
+        paths = [self.folder / 'first.txt', self.folder / 'second.txt']
+        destination = self.folder / 'dest'
+        destination.mkdir()
+        for path in paths:
+            path.write_text(path.name)
+        gate = threading.Event()
+        original = file_moves.move_one
+        def slow_second(source, *args, **kwargs):
+            if source == paths[1]:
+                if not gate.wait(5):
+                    raise RuntimeError('test gate timed out')
+            return original(source, *args, **kwargs)
+        try:
+            with patch.object(file_moves, 'move_one', side_effect=slow_second):
+                job = self.window.transfer(paths, destination, copy=True)
+                support.until(lambda: len(self.window.undo_manager.undo_stack) == 1)
+                gate.set()
+                deadline = time.monotonic() + 5
+                # Do not iterate GTK while the worker publishes the second result.
+                while job.state in ('queued', 'running') and time.monotonic() < deadline:
+                    time.sleep(.001)
+                self.assertEqual(job.state, 'done')
+                self.assertTrue(job.busy)
+                self.window.reverse_file_operation(False)
+                self.assertTrue(all((destination / p.name).exists() for p in paths))
+                support.until(lambda: not self.window.paths_busy(paths))
+                self.window.reverse_file_operation(False)
+                support.until(lambda: not any((destination / p.name).exists() for p in paths))
+        finally:
+            gate.set()
 
     def test_copied_tree_undo_rejects_new_user_content(self):
         source = self.folder / 'original'

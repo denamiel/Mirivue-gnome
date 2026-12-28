@@ -36,9 +36,13 @@ def remote_file(name):
             mount.query_info("standard::type", backend.gio.FileQueryInfoFlags.NONE, None)
             return mount.get_child(name)
         except backend.glib.Error as error:
-            if attempt == 79 or not error.matches(
-                backend.gio.io_error_quark(), backend.gio.IOErrorEnum.NOT_MOUNTED
-            ):
+            # The deliberately disconnected GVfs backend can be closing or
+            # unmounting when the next independent fixture mounts its share.
+            # Retry only this read-only setup, not the tested transfer.
+            transient = [getattr(backend.gio.IOErrorEnum, name) for name in
+                         ('NOT_MOUNTED', 'CLOSED', 'CONNECTION_CLOSED', 'NOT_CONNECTED')
+                         if hasattr(backend.gio.IOErrorEnum, name)]
+            if attempt == 79 or not any(error.matches(backend.gio.io_error_quark(), code) for code in transient):
                 raise
             time.sleep(0.1)
 
@@ -51,7 +55,7 @@ def verify(upload, mode, fraction):
         target_path.unlink(missing_ok=True)
         source_path.write_bytes(os.urandom(48 * 1024 * 1024))
         original = digest(source_path)
-        if mode != "copy":
+        if mode not in ("copy", "move_new"):
             target_path.write_bytes(b"ancienne destination")
             previous = digest(target_path)
         local = backend.gio.File.new_for_path(str(local_dir / filename))
@@ -82,8 +86,10 @@ def verify(upload, mode, fraction):
         watcher.start()
         transfer_error = None
         try:
-            if mode == "copy":
-                gio_backend.transfer([source], target.get_parent())
+            if mode in ("copy", "move_new"):
+                result = gio_backend.transfer([source], target.get_parent(), move=mode == "move_new")
+                if result[0][2]:
+                    raise IOError(result[0][2])
             else:
                 gio_backend.replace(source, target, move=mode == "move")
         except (backend.glib.Error, OSError) as error:
@@ -100,7 +106,7 @@ def verify(upload, mode, fraction):
         if transfer_error is None:
             raise AssertionError(f"Transfert terminé malgré la coupure à {interrupted[0]} octets")
         assert digest(source_path) == original, "La source a changé"
-        if mode == "copy":
+        if mode in ("copy", "move_new"):
             assert not target_path.exists(), "La copie partielle a été publiée"
         else:
             assert digest(target_path) == previous, "La destination a changé"
@@ -110,7 +116,7 @@ def verify(upload, mode, fraction):
 
 print(f"Début de la qualification {protocol}", flush=True)
 for upload in (False, True):
-    for mode in ("copy", "replace", "move"):
+    for mode in ("copy", "replace", "move", "move_new"):
         for fraction in (0.01, 0.50):
             verify(upload, mode, fraction)
 
@@ -174,3 +180,43 @@ def measure_navigation():
 
 
 measure_navigation()
+
+
+def verify_g1_late_entry(upload, late):
+    """Move a real folder between local and GVfs; add data after final verification."""
+    from unittest.mock import patch
+    with tempfile.TemporaryDirectory() as local_root, tempfile.TemporaryDirectory(dir=directory) as remote_root:
+        local_parent = Path(local_root)
+        remote_parent = Path(remote_root)
+        source_parent, target_parent = (local_parent, remote_parent) if upload else (remote_parent, local_parent)
+        source_path = source_parent / "source"
+        target_path = target_parent / "source"
+        source_path.mkdir()
+        (source_path / "copied.txt").write_bytes(b"contenu initial")
+        local = backend.gio.File.new_for_path(str(local_parent))
+        remote = remote_file(remote_parent.name)
+        source, destination = (local.get_child("source"), remote) if upload else (remote.get_child("source"), local)
+        original = gio_backend._delete_moved_tree
+        injected = False
+        def inject(*args, **kwargs):
+            nonlocal injected
+            if late and not injected:
+                injected = True
+                (source_path / "late.txt").write_bytes(b"nouvelle donnees a conserver")
+            return original(*args, **kwargs)
+        with patch.object(gio_backend, "_delete_moved_tree", side_effect=inject):
+            result = gio_backend.transfer([source], destination, move=True)
+        assert (target_path / "copied.txt").read_bytes() == b"contenu initial"
+        if late:
+            assert injected, "La suppression apres copie n'a pas ete atteinte"
+            assert (source_path / "late.txt").read_bytes() == b"nouvelle donnees a conserver"
+            assert result[0][2], "Aucun avertissement de source modifiee"
+        else:
+            assert not source_path.exists(), "Le deplacement normal n'a pas termine"
+            assert not result[0][2], result[0][2]
+        print(f"G-1 {protocol} envoi={upload} ajout_tardif={late} : integrite verifiee", flush=True)
+
+for upload in (False, True):
+    for late in (False, True):
+        verify_g1_late_entry(upload, late)
+
