@@ -548,6 +548,23 @@ class Job:
     message: str = ''
     errors: list = field(default_factory=list)
     cancel: threading.Event = field(default_factory=threading.Event)
+    _unapplied: int = field(default=0, init=False, repr=False)
+    _result_lock: object = field(default_factory=threading.Lock, init=False, repr=False)
+
+    @property
+    def busy(self):
+        with self._result_lock:
+            return self.state in ('queued', 'running') or self._unapplied != 0
+
+    def result_enqueued(self):
+        with self._result_lock:
+            self._unapplied += 1
+
+    def result_applied(self):
+        with self._result_lock:
+            if self._unapplied <= 0:
+                raise RuntimeError(tr('Aucun résultat de tâche en attente.'))
+            self._unapplied -= 1
 
 
 class JobQueue:
@@ -597,12 +614,14 @@ class JobQueue:
                     result = job.work(path, lambda: job.cancel.is_set() or self.stop.is_set(), report)
                     if isinstance(result, dict) and result.get('warning'):
                         job.errors.append((str(path), result['warning']))
+                    job.result_enqueued()
                     self.events.put((job, path, result, None))
                 except InterruptedError:
                     job.cancel.set()
                     break
                 except Exception as error:
                     job.errors.append((str(path), str(error)))
+                    job.result_enqueued()
                     self.events.put((job, path, None, str(error)))
                 job.fraction = (index + 1) / max(1, len(job.paths))
             job.state = (

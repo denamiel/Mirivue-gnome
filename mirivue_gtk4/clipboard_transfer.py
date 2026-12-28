@@ -1,9 +1,8 @@
 """GNOME file clipboard payloads, independent of GTK for validation."""
 
-from .i18n import tr, trf
+from .i18n import tr
 from pathlib import Path
 from urllib.parse import urlsplit, unquote
-import uuid
 
 GNOME_MIME = 'x-special/gnome-copied-files'
 LEGACY_MIME = 'x-special/nautilus-clipboard'
@@ -69,21 +68,3 @@ def unique_destination(target):
             return candidate
         number += 1
 
-
-def replace_existing_file(target, publish):
-    """Protect the previous file until publishing succeeds, restoring on failure."""
-    target = Path(target)
-    if target.is_dir():
-        raise IsADirectoryError(str(target))
-    backup = target.with_name('.' + target.name + '.mirivue-backup-' + uuid.uuid4().hex)
-    target.rename(backup)
-    try:
-        result = publish()
-    except BaseException:
-        if not target.exists() and not target.is_symlink():
-            backup.rename(target)
-        else:
-            raise OSError(trf('La destination précédente a été conservée dans \x1f0\x1f.', backup))
-        raise
-    backup.unlink()
-    return result

@@ -187,6 +187,41 @@ class NativeFileBehaviorsTests(unittest.TestCase):
         support.until(lambda: all((destination / path.name).exists() for path in paths))
         self.assertEqual([path.read_text() for path in paths], ['one.txt', 'two.txt'])
 
+    def test_grouped_undo_waits_for_last_gui_result(self):
+        import threading
+        import time
+        from mirivue_gtk4.core import file_moves
+        paths = [self.folder / 'first.txt', self.folder / 'second.txt']
+        destination = self.folder / 'dest'
+        destination.mkdir()
+        for path in paths:
+            path.write_text(path.name)
+        gate = threading.Event()
+        original = file_moves.move_one
+        def slow_second(source, *args, **kwargs):
+            if source == paths[1]:
+                if not gate.wait(5):
+                    raise RuntimeError('test gate timed out')
+            return original(source, *args, **kwargs)
+        try:
+            with patch.object(file_moves, 'move_one', side_effect=slow_second):
+                job = self.window.transfer(paths, destination, copy=True)
+                support.until(lambda: len(self.window.undo_manager.undo_stack) == 1)
+                gate.set()
+                deadline = time.monotonic() + 5
+                # Do not iterate GTK while the worker publishes the second result.
+                while job.state in ('queued', 'running') and time.monotonic() < deadline:
+                    time.sleep(.001)
+                self.assertEqual(job.state, 'done')
+                self.assertTrue(job.busy)
+                self.window.reverse_file_operation(False)
+                self.assertTrue(all((destination / p.name).exists() for p in paths))
+                support.until(lambda: not self.window.paths_busy(paths))
+                self.window.reverse_file_operation(False)
+                support.until(lambda: not any((destination / p.name).exists() for p in paths))
+        finally:
+            gate.set()
+
     def test_copied_tree_undo_rejects_new_user_content(self):
         source = self.folder / 'original'
         source.mkdir()

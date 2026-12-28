@@ -346,3 +346,77 @@ def move_one(
         except OSError:
             warning = (warning or '') + tr(' Le compagnon XMP source n’a pas pu être retiré.')
     return warning
+
+def replace_one(source, target, cancelled=lambda: False, progress=lambda text: None,
+                copy_only=False, bytes_progress=lambda done, total: None):
+    """Keep the old destination at its name until a verified copy is ready.
+
+    Source deletion is a separate, post-publication step. A process killed
+    before commit leaves the old destination and original source untouched.
+    """
+    from .file_safety import check_removal
+    from .media import companion, AUDIO_EXT, IMAGE_EXT
+    from .metadata import EXTENSIONS
+
+    source, target = Path(source).absolute(), Path(target).absolute()
+    if source == target or (target.parent.resolve() / target.name == source.parent.resolve() / source.name):
+        raise ValueError(tr('La source et la destination sont identiques.'))
+    if source.is_dir() or target.is_dir():
+        raise IsADirectoryError(str(target))
+    check_removal(target)
+    if not copy_only:
+        check_removal(source)
+    original_source = tree_snapshot(source, cancelled)
+    original_target = tree_snapshot(target, cancelled)
+    source_side, target_side = companion(source), companion(target)
+    has_side = source.suffix.lower() in EXTENSIONS | AUDIO_EXT | IMAGE_EXT and source.is_file() and source_side.is_file()
+    if has_side and (source_side.is_symlink() or exists(target_side)):
+        raise FileExistsError(tr('Conflit de fichier compagnon XMP'))
+    original_side = tree_snapshot(source_side, cancelled) if has_side else None
+    staging = Path(tempfile.mkdtemp(prefix='.mirivue-remplacement-', dir=target.parent))
+    staged = staging / target.name
+    side_published = None
+    committed = False
+    try:
+        move_one(source, staged, cancelled, progress, copy_only=True, bytes_progress=bytes_progress)
+        if cancelled():
+            raise InterruptedError()
+        if tree_snapshot(source, cancelled) != original_source or (has_side and tree_snapshot(source_side, cancelled) != original_side):
+            raise OSError(tr('La source a changé pendant la copie ; elle est conservée.'))
+        if tree_snapshot(target, cancelled) != original_target:
+            raise OSError(tr('La destination a changé pendant la copie.'))
+        if has_side:
+            rename_noreplace(companion(staged), target_side)
+            side_published = tree_snapshot(target_side)
+        if cancelled():
+            raise InterruptedError()
+        if tree_snapshot(target, cancelled) != original_target:
+            raise OSError(tr('La destination a changé pendant la copie.'))
+        # Same-volume atomic rename: the target is old or new, never absent.
+        os.replace(staged, target)
+        committed = True
+        if copy_only:
+            return ''
+        try:
+            # Do not delete the source before the destination directory entry
+            # is durable. A filesystem unable to flush it keeps the source.
+            fd = os.open(target.parent, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+            _delete_verified_tree(source, original_source, cancelled)
+            if has_side:
+                _delete_verified_tree(source_side, original_side, cancelled)
+        except OSError:
+            return tr('La copie est disponible à destination, mais la source n’a pas pu être entièrement supprimée. Vérifiez les deux emplacements.')
+        return ''
+    finally:
+        if not committed and side_published is not None:
+            try:
+                if tree_snapshot(target_side) == side_published:
+                    target_side.unlink()
+            except OSError:
+                pass
+        shutil.rmtree(staging, ignore_errors=True)
+
