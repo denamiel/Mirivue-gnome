@@ -1,4 +1,5 @@
 """Regression tests for interrupted transfers and grouped job completion."""
+import errno
 import os
 import subprocess
 import sys
@@ -25,9 +26,66 @@ class LocalReplacementTests(unittest.TestCase):
         self.target.write_bytes(b'old')
 
     def test_move_replaces_and_removes_source(self):
+        original_inode = self.source.stat().st_ino
         self.assertEqual(file_moves.replace_one(self.source, self.target), '')
         self.assertEqual(self.target.read_bytes(), b'new')
         self.assertFalse(self.source.exists())
+        self.assertEqual(self.target.stat().st_ino, original_inode)
+
+    def test_same_volume_replace_does_not_allocate_a_staged_copy(self):
+        original_inode = self.source.stat().st_ino
+        with patch.object(file_moves, 'move_one', side_effect=OSError(errno.ENOSPC, 'no room for copy')) as copy:
+            self.assertEqual(file_moves.replace_one(self.source, self.target), '')
+            copy.assert_not_called()
+        self.assertEqual(self.target.stat().st_ino, original_inode)
+        self.assertEqual(self.target.read_bytes(), b'new')
+        self.assertFalse(self.source.exists())
+
+    def test_cross_volume_replace_still_stages_and_keeps_source_if_full(self):
+        with patch.object(file_moves.os, 'replace', side_effect=OSError(errno.EXDEV, 'cross volume')), \
+             patch.object(file_moves, 'move_one', side_effect=OSError(errno.ENOSPC, 'no room for copy')) as copy:
+            with self.assertRaises(OSError) as failure:
+                file_moves.replace_one(self.source, self.target)
+            self.assertEqual(failure.exception.errno, errno.ENOSPC)
+            copy.assert_called_once()
+        self.assertEqual(self.target.read_bytes(), b'old')
+        self.assertEqual(self.source.read_bytes(), b'new')
+
+    def test_real_cross_volume_replacement_preserves_data(self):
+        candidate = Path('/dev/shm')
+        if not candidate.is_dir() or candidate.stat().st_dev == self.source.stat().st_dev:
+            self.skipTest('Deux volumes de test distincts indisponibles')
+        with tempfile.TemporaryDirectory(dir=candidate) as folder:
+            target = Path(folder) / 'target.txt'
+            target.write_bytes(b'old')
+            self.assertEqual(file_moves.replace_one(self.source, target), '')
+            self.assertEqual(target.read_bytes(), b'new')
+            self.assertFalse(self.source.exists())
+            self.assertEqual(list(Path(folder).iterdir()), [target])
+
+    def test_replace_rejects_two_names_of_same_inode(self):
+        self.target.unlink()
+        os.link(self.source, self.target)
+        with self.assertRaises(ValueError):
+            file_moves.replace_one(self.source, self.target)
+        self.assertEqual(self.source.read_bytes(), b'new')
+        self.assertEqual(self.target.read_bytes(), b'new')
+
+    def test_destination_modified_before_native_rename_is_retained(self):
+        real_snapshot = file_moves.tree_snapshot
+        observed_source = 0
+        def snapshot(path, *args, **kwargs):
+            nonlocal observed_source
+            value = real_snapshot(path, *args, **kwargs)
+            if Path(path) == self.source:
+                observed_source += 1
+                if observed_source == 2:
+                    self.target.write_bytes(b'other writer')
+            return value
+        with patch.object(file_moves, 'tree_snapshot', side_effect=snapshot), self.assertRaises(OSError):
+            file_moves.replace_one(self.source, self.target)
+        self.assertEqual(self.target.read_bytes(), b'other writer')
+        self.assertEqual(self.source.read_bytes(), b'new')
 
     def test_copy_replaces_and_preserves_source(self):
         self.assertEqual(file_moves.replace_one(self.source, self.target, copy_only=True), '')
@@ -43,12 +101,20 @@ class LocalReplacementTests(unittest.TestCase):
         self.assertEqual(set(self.root.iterdir()), {self.source, self.target})
 
     def test_does_not_destroy_modified_destination(self):
+        # Exercise the staged branch explicitly: native rename no longer
+        # invokes move_one on the same volume.
         original = file_moves.move_one
+        original_replace = os.replace
+        def cross_volume(source, target):
+            if Path(source) == self.source:
+                raise OSError(errno.EXDEV, 'simulated cross-volume rename')
+            return original_replace(source, target)
         def changed(*args, **kwargs):
             value = original(*args, **kwargs)
             self.target.write_bytes(b'other writer')
             return value
-        with patch.object(file_moves, 'move_one', side_effect=changed), self.assertRaises(OSError):
+        with patch.object(file_moves.os, 'replace', side_effect=cross_volume), \
+             patch.object(file_moves, 'move_one', side_effect=changed), self.assertRaises(OSError):
             file_moves.replace_one(self.source, self.target)
         self.assertEqual(self.target.read_bytes(), b'other writer')
         self.assertEqual(self.source.read_bytes(), b'new')

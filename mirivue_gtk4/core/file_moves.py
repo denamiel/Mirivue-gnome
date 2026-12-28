@@ -138,6 +138,14 @@ def rename_noreplace(source, target):
     services.rename_no_replace(Path(source), Path(target))
 
 
+def _fsync_directory(path):
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
 def _entry_signature(st, link=''):
     return (st.st_dev, st.st_ino, st.st_mode, st.st_size, st.st_mtime_ns,
             link)
@@ -294,6 +302,10 @@ def _move_one(
         if copy_only:
             return ''
         try:
+            # The destination name must be durable before removing an
+            # original on a different volume. If this filesystem cannot
+            # confirm the directory flush, keep the source instead.
+            _fsync_directory(target.parent)
             _delete_verified_tree(source, before, cancelled)
         except OSError:
             return tr(
@@ -338,6 +350,10 @@ def move_one(
             target_side.unlink()
         raise
     if has_side and (not copy_only):
+        if warning:
+            # A partial or non-durable main move must not remove its
+            # companion source independently.
+            return warning + tr(' Le compagnon XMP source a été conservé.')
         try:
             if fingerprint(side) == signature:
                 side.unlink()
@@ -349,10 +365,10 @@ def move_one(
 
 def replace_one(source, target, cancelled=lambda: False, progress=lambda text: None,
                 copy_only=False, bytes_progress=lambda done, total: None):
-    """Keep the old destination at its name until a verified copy is ready.
+    """Replace atomically on one volume, otherwise stage a verified copy.
 
-    Source deletion is a separate, post-publication step. A process killed
-    before commit leaves the old destination and original source untouched.
+    Cross-volume source deletion is a separate, post-publication step. A
+    process killed before commit leaves the original names untouched.
     """
     from .file_safety import check_removal
     from .media import companion, AUDIO_EXT, IMAGE_EXT
@@ -373,6 +389,33 @@ def replace_one(source, target, cancelled=lambda: False, progress=lambda text: N
     if has_side and (source_side.is_symlink() or exists(target_side)):
         raise FileExistsError(tr('Conflit de fichier compagnon XMP'))
     original_side = tree_snapshot(source_side, cancelled) if has_side else None
+    # POSIX rename replaces the target atomically without allocating a
+    # second copy. Try the syscall, not a filesystem-type heuristic: only
+    # EXDEV authorizes the copy/delete path. Keep multi-file XMP operations
+    # staged, since two directory entries cannot be atomically co-published.
+    if not copy_only and not has_side:
+        if original_source['.'][:2] == original_target['.'][:2]:
+            raise ValueError(tr('La source et la destination sont identiques.'))
+        if (tree_snapshot(source, cancelled) != original_source or
+                tree_snapshot(target, cancelled) != original_target):
+            raise OSError(tr('La source ou la destination a changé ; opération interrompue.'))
+        if cancelled():
+            raise InterruptedError()
+        try:
+            os.replace(source, target)
+        except OSError as error:
+            if error.errno != errno.EXDEV:
+                raise
+        else:
+            try:
+                _fsync_directory(target.parent)
+                if source.parent != target.parent:
+                    _fsync_directory(source.parent)
+            except OSError:
+                return tr('Le remplacement a été réalisé, mais la synchronisation du système de fichiers n’a pas pu être confirmée.')
+            if exists(source):
+                return tr('Le remplacement a été réalisé, mais un élément existe de nouveau à la source. Il a été conservé.')
+            return ''
     staging = Path(tempfile.mkdtemp(prefix='.mirivue-remplacement-', dir=target.parent))
     staged = staging / target.name
     side_published = None
@@ -400,11 +443,7 @@ def replace_one(source, target, cancelled=lambda: False, progress=lambda text: N
         try:
             # Do not delete the source before the destination directory entry
             # is durable. A filesystem unable to flush it keeps the source.
-            fd = os.open(target.parent, os.O_RDONLY | os.O_DIRECTORY)
-            try:
-                os.fsync(fd)
-            finally:
-                os.close(fd)
+            _fsync_directory(target.parent)
             _delete_verified_tree(source, original_source, cancelled)
             if has_side:
                 _delete_verified_tree(source_side, original_side, cancelled)
