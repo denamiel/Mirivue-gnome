@@ -340,6 +340,80 @@ class GioBackendTests(unittest.TestCase):
             self.assertFalse(source.exists())
             self.assertEqual((dest / 'source' / 'nested' / 'film.txt').read_text(), 'content')
 
+    def test_recursive_move_preserves_late_entry_during_deletion(self):
+        class RecursiveFile(FakeFile):
+            def get_child(self, name):
+                return RecursiveFile(self.path / name)
+
+            def move(self, dest, *args):
+                if self.path.is_dir() and self.path.name == 'source':
+                    raise FakeGLib.Error('would recurse')
+                super().move(dest, *args)
+
+            def delete(self, cancellable):
+                if self.path.name == 'copied.txt':
+                    (self.path.parent / 'late.txt').write_text('late data')
+                super().delete(cancellable)
+
+        class RecursiveGio(FakeGio):
+            IOErrorEnum = SimpleNamespace(WOULD_RECURSE='would-recurse')
+            io_error_quark = staticmethod(lambda: 'gio')
+
+        with (
+            tempfile.TemporaryDirectory() as temporary,
+            patch.object(gio_backend, '_gio', return_value=RecursiveGio),
+            patch.object(gio_backend, '_glib', return_value=FakeGLib),
+        ):
+            root = Path(temporary)
+            source, dest = root / 'source', root / 'dest'
+            source.mkdir()
+            dest.mkdir()
+            (source / 'copied.txt').write_text('content')
+            results = gio_backend.transfer([RecursiveFile(source)], RecursiveFile(dest), move=True)
+            self.assertEqual((source / 'late.txt').read_text(), 'late data')
+            self.assertEqual((dest / 'source' / 'copied.txt').read_text(), 'content')
+            self.assertTrue(results[0][2])
+
+    def test_recursive_move_preserves_entry_added_after_last_verification(self):
+        class RecursiveFile(FakeFile):
+            def get_child(self, name):
+                return RecursiveFile(self.path / name)
+
+            def move(self, dest, *args):
+                if self.path.is_dir() and self.path.name == 'source':
+                    raise FakeGLib.Error('would recurse')
+                super().move(dest, *args)
+
+        class RecursiveGio(FakeGio):
+            IOErrorEnum = SimpleNamespace(WOULD_RECURSE='would-recurse')
+            io_error_quark = staticmethod(lambda: 'gio')
+
+        with (
+            tempfile.TemporaryDirectory() as temporary,
+            patch.object(gio_backend, '_gio', return_value=RecursiveGio),
+            patch.object(gio_backend, '_glib', return_value=FakeGLib),
+        ):
+            root = Path(temporary)
+            source, dest = root / 'source', root / 'dest'
+            source.mkdir()
+            dest.mkdir()
+            (source / 'copied.txt').write_text('content')
+            original = gio_backend._delete_moved_tree
+            injected = False
+
+            def inject(*args, **kwargs):
+                nonlocal injected
+                if not injected:
+                    injected = True
+                    (source / 'late.txt').write_text('late data')
+                return original(*args, **kwargs)
+
+            with patch.object(gio_backend, '_delete_moved_tree', side_effect=inject):
+                results = gio_backend.transfer([RecursiveFile(source)], RecursiveFile(dest), move=True)
+            self.assertEqual((source / 'late.txt').read_text(), 'late data')
+            self.assertEqual((dest / 'source' / 'copied.txt').read_text(), 'content')
+            self.assertTrue(results[0][2])
+
     def test_recursive_move_keeps_source_if_it_changes_during_copy(self):
         class RecursiveFile(FakeFile):
             def get_child(self, name):
