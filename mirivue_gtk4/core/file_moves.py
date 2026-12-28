@@ -138,6 +138,64 @@ def rename_noreplace(source, target):
     services.rename_no_replace(Path(source), Path(target))
 
 
+def _entry_signature(st, link=''):
+    return (st.st_dev, st.st_ino, st.st_mode, st.st_size, st.st_mtime_ns,
+            link)
+
+
+def _delete_verified_tree(source, before, cancelled):
+    """Unlink only inventory entries; do not discover new children at removal.
+
+    Directory descriptors anchor traversal and reject symlink replacement.
+    An empty-directory removal fails safely if an unlisted child appears.
+    """
+    children = {}
+    for relative in before:
+        if relative != '.':
+            path = Path(relative)
+            children.setdefault(str(path.parent), []).append(path.name)
+
+    def verify(fd, name, expected):
+        st = os.stat(name, dir_fd=fd, follow_symlinks=False)
+        link = os.readlink(name, dir_fd=fd) if stat.S_ISLNK(st.st_mode) else ''
+        if _entry_signature(st, link) != expected:
+            raise OSError(tr('La source a changé pendant la copie. Elle a été conservée ; recommencez.'))
+        return st
+
+    def visit(fd, name, relative):
+        if cancelled():
+            raise InterruptedError()
+        expected = before[relative]
+        st = verify(fd, name, expected)
+        if not stat.S_ISDIR(st.st_mode):
+            os.unlink(name, dir_fd=fd)
+            return
+        flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+        child_fd = os.open(name, flags, dir_fd=fd)
+        try:
+            if _entry_signature(os.fstat(child_fd)) != expected:
+                raise OSError(tr('La source a changé pendant la copie. Elle a été conservée ; recommencez.'))
+            for child in children.get(relative, ()):
+                visit(child_fd, child, str(Path(relative) / child))
+            if cancelled():
+                raise InterruptedError()
+            # Removing the known children changes directory times. Only
+            # identity can be compared now; rmdir is non-recursive and
+            # refuses a directory that contains a newly created entry.
+            current = os.stat(name, dir_fd=fd, follow_symlinks=False)
+            if (current.st_dev, current.st_ino, current.st_mode) != expected[:3]:
+                raise OSError(tr('La source a changé pendant la copie. Elle a été conservée ; recommencez.'))
+            os.rmdir(name, dir_fd=fd)
+        finally:
+            os.close(child_fd)
+
+    parent_fd = os.open(source.parent, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        visit(parent_fd, source.name, '.')
+    finally:
+        os.close(parent_fd)
+
+
 def tree_snapshot(path, cancelled=lambda: False):
     output = {}
 
@@ -147,13 +205,8 @@ def tree_snapshot(path, cancelled=lambda: False):
         st = p.lstat()
         if not (stat.S_ISREG(st.st_mode) or stat.S_ISDIR(st.st_mode) or stat.S_ISLNK(st.st_mode)):
             raise OSError(tr('Ce dossier contient un élément spécial qui ne peut pas être déplacé.'))
-        output[str(p.relative_to(path))] = (
-            st.st_dev,
-            st.st_ino,
-            st.st_mode,
-            st.st_size,
-            st.st_mtime_ns,
-            os.readlink(p) if p.is_symlink() else '',
+        output[str(p.relative_to(path))] = _entry_signature(
+            st, os.readlink(p) if stat.S_ISLNK(st.st_mode) else ''
         )
         if stat.S_ISDIR(st.st_mode):
             for child in p.iterdir():
@@ -241,10 +294,7 @@ def _move_one(
         if copy_only:
             return ''
         try:
-            if source.is_dir() and (not source.is_symlink()):
-                shutil.rmtree(source)
-            else:
-                source.unlink()
+            _delete_verified_tree(source, before, cancelled)
         except OSError:
             return tr(
                 'La copie est disponible à destination, mais la source n’a pas pu être entièrement supprimée. Vérifiez les deux emplacements.'
