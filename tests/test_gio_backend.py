@@ -320,7 +320,7 @@ class GioBackendTests(unittest.TestCase):
                 super().move(dest, flags, cancellable, progress, data)
 
         class RecursiveGio(FakeGio):
-            IOErrorEnum = SimpleNamespace(WOULD_RECURSE='would-recurse')
+            IOErrorEnum = SimpleNamespace(WOULD_RECURSE='would-recurse', NOT_SUPPORTED='not-supported')
             io_error_quark = staticmethod(lambda: 'gio')
 
         with (
@@ -356,7 +356,7 @@ class GioBackendTests(unittest.TestCase):
                 super().delete(cancellable)
 
         class RecursiveGio(FakeGio):
-            IOErrorEnum = SimpleNamespace(WOULD_RECURSE='would-recurse')
+            IOErrorEnum = SimpleNamespace(WOULD_RECURSE='would-recurse', NOT_SUPPORTED='not-supported')
             io_error_quark = staticmethod(lambda: 'gio')
 
         with (
@@ -385,7 +385,7 @@ class GioBackendTests(unittest.TestCase):
                 super().move(dest, *args)
 
         class RecursiveGio(FakeGio):
-            IOErrorEnum = SimpleNamespace(WOULD_RECURSE='would-recurse')
+            IOErrorEnum = SimpleNamespace(WOULD_RECURSE='would-recurse', NOT_SUPPORTED='not-supported')
             io_error_quark = staticmethod(lambda: 'gio')
 
         with (
@@ -425,7 +425,7 @@ class GioBackendTests(unittest.TestCase):
                 super().move(dest, *args)
 
         class RecursiveGio(FakeGio):
-            IOErrorEnum = SimpleNamespace(WOULD_RECURSE='would-recurse')
+            IOErrorEnum = SimpleNamespace(WOULD_RECURSE='would-recurse', NOT_SUPPORTED='not-supported')
             io_error_quark = staticmethod(lambda: 'gio')
 
         with (

@@ -295,9 +295,11 @@ def transfer(sources, destination, move=False, cancelled=lambda: False, progress
 
         if move:
             try:
-                # GIO can perform its own copy/delete fallback for a regular
-                # file across backends. It reports the result as one move.
-                source.move(target, Gio.FileCopyFlags.NONE, operation, update, None)
+                # A GIO copy/delete fallback writes directly to the final name.
+                # Refuse that fallback: any unsupported native move must stage
+                # the copy on the destination backend before publication.
+                source.move(target, Gio.FileCopyFlags.NO_FALLBACK_FOR_MOVE
+                            | Gio.FileCopyFlags.NOFOLLOW_SYMLINKS, operation, update, None)
                 results.append((source, target, ''))
                 continue
             except Exception as error:
@@ -305,18 +307,18 @@ def transfer(sources, destination, move=False, cancelled=lambda: False, progress
                     raise InterruptedError() from error
                 if target.query_exists(None):
                     raise
-                # Only an unsupported recursive move warrants a staged copy.
-                # Permission, I/O, and network errors must reach the caller.
+                # Only a genuinely unsupported native move warrants staging;
+                # permission, I/O and network errors must still reach the caller.
                 GLib = _glib()
-
-                if not isinstance(error, GLib.Error) or not error.matches(
-                    Gio.io_error_quark(), Gio.IOErrorEnum.WOULD_RECURSE
-                ):
+                if not isinstance(error, GLib.Error):
                     raise
-                kind = source.query_info(
-                    'standard::type', Gio.FileQueryInfoFlags.NOFOLLOW_SYMLINKS, operation
-                ).get_file_type()
-                if kind != Gio.FileType.DIRECTORY:
+                if error.matches(Gio.io_error_quark(), Gio.IOErrorEnum.WOULD_RECURSE):
+                    kind = source.query_info(
+                        'standard::type', Gio.FileQueryInfoFlags.NOFOLLOW_SYMLINKS, operation
+                    ).get_file_type()
+                    if kind != Gio.FileType.DIRECTORY:
+                        raise
+                elif not error.matches(Gio.io_error_quark(), Gio.IOErrorEnum.NOT_SUPPORTED):
                     raise
         before = _tree_manifest(source, operation, True) if move else None
         stage = destination.get_child('.mirivue-transfer-' + uuid.uuid4().hex)

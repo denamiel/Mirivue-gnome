@@ -51,7 +51,7 @@ def verify(upload, mode, fraction):
         target_path.unlink(missing_ok=True)
         source_path.write_bytes(os.urandom(48 * 1024 * 1024))
         original = digest(source_path)
-        if mode != "copy":
+        if mode not in ("copy", "move_new"):
             target_path.write_bytes(b"ancienne destination")
             previous = digest(target_path)
         local = backend.gio.File.new_for_path(str(local_dir / filename))
@@ -82,8 +82,10 @@ def verify(upload, mode, fraction):
         watcher.start()
         transfer_error = None
         try:
-            if mode == "copy":
-                gio_backend.transfer([source], target.get_parent())
+            if mode in ("copy", "move_new"):
+                result = gio_backend.transfer([source], target.get_parent(), move=mode == "move_new")
+                if result[0][2]:
+                    raise IOError(result[0][2])
             else:
                 gio_backend.replace(source, target, move=mode == "move")
         except (backend.glib.Error, OSError) as error:
@@ -100,7 +102,7 @@ def verify(upload, mode, fraction):
         if transfer_error is None:
             raise AssertionError(f"Transfert terminé malgré la coupure à {interrupted[0]} octets")
         assert digest(source_path) == original, "La source a changé"
-        if mode == "copy":
+        if mode in ("copy", "move_new"):
             assert not target_path.exists(), "La copie partielle a été publiée"
         else:
             assert digest(target_path) == previous, "La destination a changé"
@@ -110,7 +112,7 @@ def verify(upload, mode, fraction):
 
 print(f"Début de la qualification {protocol}", flush=True)
 for upload in (False, True):
-    for mode in ("copy", "replace", "move"):
+    for mode in ("copy", "replace", "move", "move_new"):
         for fraction in (0.01, 0.50):
             verify(upload, mode, fraction)
 
