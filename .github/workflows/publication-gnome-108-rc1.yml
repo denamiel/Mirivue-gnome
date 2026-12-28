@@ -1,0 +1,80 @@
+name: Publier Mirivue GNOME 1.0.8-rc.1 testing
+on:
+  push:
+    branches: [codex/publication-gnome-1-0-8-rc1]
+    paths: [.github/workflows/publication-gnome-108-rc1.yml]
+permissions:
+  contents: read
+  actions: read
+env:
+  SOURCE: 9c13a0630cc7718c375758194e0a974a96ab8b58
+  QUALIFIED: 2a4d1cf3adab4a7113618a286412a7093a17cc45
+  QUAL_GUI: 6bf83da31c5438d1454c9e818b796293acd19c99
+  TAG: v1.0.8-rc.1
+jobs:
+  qualify:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.SOURCE }}
+          persist-credentials: false
+      - name: Vérifier les sources et les qualifications
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE"
+          test "$(gh api repos/$GITHUB_REPOSITORY/branches/codex/native-gnome-testing --jq .commit.sha)" = "$SOURCE"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$(gh api repos/$GITHUB_REPOSITORY/git/commits/$QUALIFIED --jq .tree.sha)"
+          test "$(gh api repos/$GITHUB_REPOSITORY/compare/$QUALIFIED...$QUAL_GUI --jq '[.files[].filename]|sort|join(" ")')" = '.github/workflows/qualification-gio.yml .github/workflows/qualification-gnome.yml'
+          for id in 52340870947 52340871248; do
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id" | jq -e --arg sha "$QUALIFIED" '.head_sha == $sha and .conclusion == "success"' >/dev/null
+          done
+          for id in 52340921089 52340921128; do
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id" | jq -e --arg sha "$QUAL_GUI" '.head_sha == $sha and .conclusion == "success"' >/dev/null
+          done
+          python3 packaging/check_release.py --require-license --tag "$TAG"
+          python3 packaging/make_source.py --no-aur
+          gh run download 52340870947 -n rpm-fedora-44 -n rpm-fedora-45 -n arch-package -D dist/packages
+          gh run download 52340921089 -n mirivue-gnome-deb -D dist/deb
+          cd dist
+          (cd deb && sha256sum -c SHA256SUMS)
+          test "$(dpkg-deb -f deb/mirivue-gnome_1.0.8~rc.1-1_all.deb Version)" = '1.0.8~rc.1-1'
+          mkdir testing
+          cp deb/mirivue-gnome_1.0.8~rc.1-1_all.deb testing/mirivue-gnome_1.0.8.rc.1-1_all.deb
+          cp *.tar.gz *.sha256 testing/
+          for f in 44 45; do
+            cp "packages/rpm-fedora-$f/mirivue-gnome-1.0.8~rc.1-1.fc$f.noarch.rpm" "testing/mirivue-gnome-1.0.8.rc.1-1.fc$f.noarch.rpm"
+          done
+          cp packages/arch-package/mirivue-gnome-1.0.8rc1-1-any.pkg.tar.zst testing/
+          cd testing
+          sha256sum -c *.sha256
+          sha256sum *.deb *.rpm *.pkg.tar.zst *.tar.gz > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: testing-108
+          path: dist/testing/
+          if-no-files-found: error
+  prerelease:
+    needs: qualify
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: testing-108
+          path: testing
+      - name: Publier en préversion sans changer la stable
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          cd testing
+          sha256sum -c SHA256SUMS
+          test "$(gh api repos/$GITHUB_REPOSITORY/branches/codex/native-gnome-testing --jq .commit.sha)" = "$SOURCE"
+          gh release create "$TAG" --target "$SOURCE" --prerelease --latest=false --title 'Mirivue GNOME 1.0.8-rc.1' --notes 'Corrige les pertes possibles de fichiers ajoutés pendant un déplacement, la publication de fichiers tronqués après interruption et le masquage de l’ancien fichier lors d’un remplacement interrompu. Protège également l’annulation groupée jusqu’au traitement du dernier résultat. Qualifications Wayland et SMB/SFTP réussies. Les paquets Fedora 44/45, Arch/CachyOS et Debian/Ubuntu proviennent des validations CI. Version testing, stable inchangée.' ./*
+          gh release view "$TAG" --json url,assets,isPrerelease
