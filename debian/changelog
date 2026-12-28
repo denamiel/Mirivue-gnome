@@ -1,3 +1,10 @@
+mirivue-gnome (1.0.8~rc.1-1) unstable; urgency=high
+
+  * Préserver les fichiers ajoutés tardivement à la source lors d’un déplacement
+    vérifié entre volumes, en local et via GIO/GVfs.
+
+ -- Mirivue contributors <346808704+denamiel@users.noreply.github.com>  Mon, 28 Dec 2026 16:55:00 +0100
+
 mirivue-gnome (1.0.7~rc.2-1) unstable; urgency=medium
 
   * Sélection par motif GLib, inversion atomique et index GIO incrémental.

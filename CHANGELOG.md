@@ -1,3 +1,9 @@
+## 1.0.8-rc.1 — testing, 28 décembre 2026
+
+- Correctif prioritaire G-1 : lors d’un déplacement entre volumes, la suppression de la source ne parcourt plus de nouveaux fichiers apparus après l’inventaire vérifié. Les éléments ajoutés sont conservés et un avertissement est affiché.
+- Vérifications de régression locales, SMB et SFTP.
+- Préversion distincte de la stable 1.0.7 ; conserve les améliorations testing précédentes.
+
 ## 1.0.7-rc.2 — testing
 
 - Corrige une incohérence de taille après modification externe pendant la lecture des métadonnées.
