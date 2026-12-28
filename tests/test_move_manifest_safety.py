@@ -9,6 +9,23 @@ from mirivue_gtk4.core import file_moves
 
 
 class LocalMoveManifestTests(unittest.TestCase):
+    def test_destination_directory_sync_failure_retains_source(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source, target = root / 'source', root / 'target'
+            source.write_bytes(b'verified payload')
+            real_rename = file_moves.rename_noreplace
+            def rename(src, dst):
+                if src == source:
+                    raise OSError(errno.EXDEV, 'simulated cross-volume rename')
+                real_rename(src, dst)
+            with patch.object(file_moves, 'rename_noreplace', side_effect=rename), \
+                 patch.object(file_moves, '_fsync_directory', side_effect=OSError(errno.EIO, 'flush failed')):
+                warning = file_moves._move_one(source, target)
+            self.assertTrue(warning)
+            self.assertEqual(target.read_bytes(), b'verified payload')
+            self.assertEqual(source.read_bytes(), b'verified payload')
+
     def test_new_file_after_publication_is_preserved(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
