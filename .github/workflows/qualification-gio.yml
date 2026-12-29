@@ -1,7 +1,7 @@
 name: Intégrité des transferts GIO
 on:
   push:
-    branches: [codex/mirivue-gnome-1-0-6-rc]
+    branches: [codex/qualification-gnome-1-0-8-stable]
     paths:
       - '.github/workflows/qualification-gio.yml'
       - 'debian/**'
