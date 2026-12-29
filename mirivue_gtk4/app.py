@@ -3249,16 +3249,21 @@ class MirivueWindow(Adw.ApplicationWindow):
 
         GLib.timeout_add(50, finish)
 
-    def about(self):
-        Adw.AboutDialog(
+    @staticmethod
+    def create_about_dialog():
+        return Adw.AboutDialog(
             application_name='Mirivue',
             version=__version__,
             developer_name='pdenams',
+            website='https://github.com/denamiel/Mirivue',
             copyright='© 2026 Mirivue contributors',
             license_type=Gtk.License.GPL_3_0,
             comments=(tr('Gestionnaire local de fichiers multimédias pour GNOME.')
                       + '\n' + tr('Révision du paquet : ') + BUILD_REVISION),
-        ).present(self)
+        )
+
+    def about(self):
+        self.create_about_dialog().present(self)
 
 
 class MirivueGtkApplication(Adw.Application):
