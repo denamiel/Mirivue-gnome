@@ -20,6 +20,10 @@ class InterfaceConventionTests(unittest.TestCase):
     def tearDown(self):
         i18n.language = self._previous_language
 
+    def test_about_dialog_has_project_website(self):
+        dialog = MirivueWindow.create_about_dialog()
+        self.assertEqual(dialog.get_website(), 'https://github.com/denamiel/Mirivue')
+
     def test_f2_uses_native_editable_selection_for_a_single_file(self):
         from types import SimpleNamespace
 
