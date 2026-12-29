@@ -9,7 +9,7 @@ import sys
 import tarfile
 import tempfile
 
-VERSION = '1.0.7'
+VERSION = '1.0.8'
 APP_ID = 'org.pdenams.Mirivue.Gtk4'
 
 
