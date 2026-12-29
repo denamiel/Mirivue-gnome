@@ -1,6 +1,6 @@
 Name:           mirivue-gnome
-%global upstream_version 1.0.8-rc.1
-Version:        1.0.8~rc.1
+%global upstream_version 1.0.9-rc.1
+Version:        1.0.9~rc.1
 Release:        1%{?dist}
 Summary:        GNOME file and media manager with two panes
 License:        GPL-3.0-or-later
@@ -77,6 +77,9 @@ xvfb-run -a dbus-run-session -- bash packaging/verify.sh
 %{_datadir}/mirivue-gnome/
 
 %changelog
+* Tue Dec 29 2026 Mirivue contributors - 1.0.9~rc.1-1
+- Remplacement atomique sur même volume et synchronisation avant retrait de la source.
+
 * Mon Dec 28 2026 Mirivue contributors - 1.0.8~rc.1-1
 - Preserve files added to the source during verified cross-filesystem moves.
 

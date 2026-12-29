@@ -1,3 +1,10 @@
+mirivue-gnome (1.0.9~rc.1-1) unstable; urgency=medium
+
+  * Rétablir le remplacement atomique sur un même volume sans copie intermédiaire.
+  * Conserver la source si la synchronisation de la destination échoue.
+
+ -- Mirivue contributors <346808704+denamiel@users.noreply.github.com>  Tue, 29 Dec 2026 00:45:00 +0100
+
 mirivue-gnome (1.0.8~rc.1-1) unstable; urgency=high
 
   * Préserver les fichiers ajoutés tardivement à la source lors d’un déplacement
