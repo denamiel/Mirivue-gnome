@@ -1,0 +1,47 @@
+name: Vérifier COPR GNOME testing 1.0.9-rc.1
+on:
+  push:
+    branches: [codex/publication-gnome-1-0-9-rc1]
+    paths: [.github/workflows/verify-copr-gnome-109-rc1.yml]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    container: fedora:45
+    steps:
+      - name: Vérifier le RPM signé réellement distribué et démarrer la fenêtre
+        shell: bash
+        run: |
+          set -euo pipefail
+          dnf -y install dnf5-plugins xorg-x11-server-Xvfb xauth dbus-x11 python3 jq
+          for n in $(seq 1 36); do
+            result=$(curl --fail --location --retry 2 'https://copr.fedorainfracloud.org/api_3/build/11607286')
+            state=$(jq -r .state <<< "$result")
+            if [[ "$state" == succeeded ]]; then
+              jq -e '.source_package.version == "1.0.9~rc.1-1"' <<< "$result" >/dev/null
+              break
+            fi
+            [[ "$state" != failed && "$state" != canceled && "$n" != 36 ]]
+            sleep 15
+          done
+          dnf -y copr enable pdenams/Mirivue-gnome-testing
+          repo=copr:copr.fedorainfracloud.org:pdenams:Mirivue-gnome-testing
+          for n in $(seq 1 15); do
+            dnf --repo="$repo" --refresh repoquery --qf '%{name} %{epoch} %{version} %{release} %{arch}' mirivue-gnome | tee repo-versions
+            if grep -F '1.0.9~rc.1 1.fc45' repo-versions; then break; fi
+            test "$n" != 15
+            sleep 20
+          done
+          dnf --repo="$repo" download 'mirivue-gnome-1.0.9~rc.1-1.fc45.noarch'
+
+          test "$(rpm -qp --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}' ./*.rpm)" = 'mirivue-gnome-1.0.9~rc.1-1.fc45.noarch'
+          rpm --import https://download.copr.fedorainfracloud.org/results/pdenams/Mirivue-gnome-testing/pubkey.gpg
+          rpmkeys --checksig --verbose *.rpm | tee signature
+          grep -Ei 'signature.*OK' signature
+          dnf -y install ./*.rpm
+          test "$(rpm -q --qf '%{VERSION}-%{RELEASE}' mirivue-gnome)" = '1.0.9~rc.1-1.fc45'
+          mirivue-gnome --version
+          xvfb-run -a dbus-run-session -- timeout 40 mirivue-gnome --window-smoke-test
+          echo 'COPR TESTING 1.0.9-rc.1 : signature, installation et fenêtre validées'
