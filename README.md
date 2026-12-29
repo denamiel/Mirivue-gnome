@@ -6,7 +6,7 @@ KIO ou KDE.
 
 ## Version et état
 
-**1.0.8** est le candidat de maintenance de la stable 1.0.7 : remplacement atomique sur un même volume sans recopie, et synchronisation de la destination avant suppression de l’original lors d’un déplacement entre volumes. La 1.0.7 reste distribuée jusqu’à qualification ; les fonctions testing ne sont pas incluses.
+**[1.0.8](https://github.com/denamiel/Mirivue-gnome/releases/tag/v1.0.8)** est la version stable publiée : remplacement atomique d’un fichier simple sur un même volume sans recopie, et synchronisation de la destination avant suppression de l’original lors d’un déplacement entre volumes. Les fonctions testing ne sont pas incluses. Ces protections ne remplacent pas une sauvegarde et ne constituent pas un instantané des fichiers en cours de modification.
 L’actualisation des dossiers par GIO reste automatique et F5 reste disponible.
 
 La série bêta **1.0** conserve les fonctionnalités de 0.6.24. Les sauvegardes des métadonnées
