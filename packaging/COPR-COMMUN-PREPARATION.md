@@ -1,0 +1,7 @@
+# Circuit COPR commun — préparation GNOME
+
+Le dépôt stable commun pdenams/applications contient déjà les RPM signés GNOME 1.0.8-3. La prochaine révision de la même version devra être strictement supérieure à 3. Le circuit historique reste intact pendant cette préparation : son webhook main peut encore provoquer une reconstruction, et il ne doit pas être modifié avant qualification du nouveau parcours.
+
+Le job proposé ne peut avancer la ref `publication-commun` que sur le commit testé toujours en tête de main, après les jobs GTK/Fedora/Arch et la vérification de licence, si la version RPM augmente strictement au-delà de la ref et de l'historique du paquet exact dans le projet commun. Le plan est désactivé tant que `COPR_COMMON_ENABLED` n'est pas explicitement égal à `true`. Le garde est relu sous verrou juste avant le push. Les RC et les tags seuls sont refusés ; la publication GitHub des tags reste indépendante.
+
+Avant bascule : qualifier le contrôle du véritable SRPM, préparer une ref distincte sans déclencheur et l'environnement publication-copr réservé à main, régler le nouveau paquet SCM commun en reconstruction automatique désactivée, contrôler l'intégration et l'absence de build parasite. Ne jamais afficher l'URL privée du webhook. Une fois la nouvelle voie qualifiée, le seul réglage de l'ancien paquet qui pourrait être modifié est l'auto-reconstruction, pas la disponibilité du dépôt ni ses fichiers. Conserver les anciens dépôts testing.
