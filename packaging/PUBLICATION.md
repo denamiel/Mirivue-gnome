@@ -10,7 +10,7 @@ publié. Il n'est pas nécessaire de recréer ces dépôts pour chaque version.
 | --- | --- | --- |
 | GitHub Actions GNOME | `main`, pull requests, tags `v*`, lancement manuel | Validation ; une Release est créée pour un tag conforme après réussite |
 | Dépôt Pacman Mirivue | Commit courant de `main` validé par le workflow GNOME requis | Paquet signé Arch/CachyOS x86_64 |
-| COPR | Sources SCM et webhook configurés dans le projet COPR | RPM pour les environnements Fedora effectivement construits |
+| COPR commun | SRPM du commit qualifié, soumission explicite | RPM signés Fedora 44/45 |
 | AUR | Soumission distincte du mainteneur | Aucun envoi automatique configuré |
 
 La configuration SCM et les webhooks COPR ne sont pas des fichiers de ce dépôt.
@@ -84,26 +84,13 @@ Les mises à jour suivantes passent par `sudo pacman -Syu`.
 
 ## Fedora / COPR
 
-Conserver le projet COPR GNOME déjà utilisé. Pour vérifier ou recréer sa
-configuration, contrôler :
+Le [dépôt COPR commun](https://copr.fedorainfracloud.org/coprs/pdenams/applications/build/11647696/) distribue 1.0.8-3 pour Fedora 44 et 45 x86_64. Le [dépôt historique](https://copr.fedorainfracloud.org/coprs/pdenams/mirivue-gnome/build/11649199/) conserve 1.0.8-2.1 pendant la transition. Suivre le [guide de migration Fedora / COPR](https://github.com/denamiel/Mirivue/blob/main/FEDORA.md). La prochaine révision Fedora de la même version devra dépasser 3. La préparation commune a été qualifiée et intégrée ; la variable d'activation reste désactivée. Les paquets déjà signés sont disponibles.
 
-- Source SCM : Git ; URL `https://github.com/denamiel/Mirivue-gnome.git`.
-- Committish : la branche ou le tag explicitement choisi pour ce projet.
-  Avec `main`, un webhook actif peut reconstruire avant la fin d'Actions :
-  il n'existe pas de verrou GitHub Actions → COPR dans ce dépôt.
-- Sous-dossier : vide ; recette `packaging/fedora/mirivue-gnome.spec`.
-- Méthode `make srpm`, qui utilise `.copr/Makefile` depuis la racine.
-- Environnements Fedora souhaités et disponibles, puis résultats réellement
-  réussis avant de les annoncer aux utilisateurs.
-- Option de reconstruction automatique et webhook GitHub, si ce suivi est voulu.
-  Ne jamais publier l'URL secrète du webhook.
+Le dépôt historique conserve sa recette SCM, mais sa reconstruction automatique a été désactivée pour éviter qu’un push sur main ne crée un RPM non qualifié. Aucun paquet ni dépôt historique n’a été retiré.
 
-`make srpm` prépare les sources depuis le checkout courant ; une archive
-GitHub préexistante n'est pas nécessaire. Le `.spec` exécute les tests GTK.
+Le dépôt commun est alimenté par soumission explicite, sans webhook automatique. Après les contrôles requis du commit exact de main, la garde RPM du dépôt réel et l'activation explicite de la variable `COPR_COMMON_ENABLED`, le workflow prépare l’artefact SRPM avec manifeste et SHA-256 ; il ne publie rien. Après soumission autorisée, vérifier les signatures et le contenu source exact des deux chroots avant d’avancer `publication-commun`. Voir [le circuit commun](../docs/COPR-COMMUN-PREPARATION.md).
 
-Une réussite Actions ne prouve pas une réussite COPR. Vérifier séparément le
-commit construit dans COPR, les environnements, la version du RPM et son
-installation. Après activation du projet sur le poste Fedora :
+Après activation du dépôt commun et vérification de son empreinte selon le guide de migration :
 
 ```bash
 sudo dnf install mirivue-gnome
