@@ -3,7 +3,8 @@
 import os
 import shutil
 from pathlib import Path
-from gi.repository import Gio, GLib
+from gi.repository import Gio
+from .i18n import tr
 
 MESSAGE = 'Les emplacements administrateur s’ouvrent uniquement dans Fichiers.'
 
@@ -20,10 +21,10 @@ def command_for(folder):
     """Use Gio's file-URI escaping; never interpret a filename as an option."""
     folder = Path(folder)
     if not folder.is_absolute():
-        raise ValueError('Absolute folder required')
+        raise ValueError(tr('Un chemin absolu est requis.'))
     uri = Gio.File.new_for_path(str(folder)).get_uri()
     if not uri.startswith('file:///'):
-        raise ValueError('Local folder required')
+        raise ValueError(tr('Un dossier local est requis.'))
     return 'admin:' + uri[len('file:'):]
 
 
@@ -36,6 +37,6 @@ def launch(folder):
     """Only invoked after the explicit banner confirmation. Nautilus handles Polkit."""
     executable = shutil.which('nautilus')
     if not executable or not available():
-        raise OSError('Nautilus / GVfs admin unavailable')
+        raise OSError(tr('Fichiers ou le service administrateur de GNOME est indisponible.'))
     return Gio.Subprocess.new([executable, '--new-window', command_for(folder)],
                               Gio.SubprocessFlags.NONE)

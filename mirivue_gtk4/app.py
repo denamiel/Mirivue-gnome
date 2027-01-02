@@ -1150,6 +1150,8 @@ class MirivueWindow(Adw.ApplicationWindow):
         device_entries = []
         for mount in mounts:
             root = mount.get_root()
+            if admin_access.is_admin_file(root):
+                continue
             local = root.get_path()
             path = Path(local) if local else root.get_uri()
             device_entries.append(
@@ -1176,6 +1178,9 @@ class MirivueWindow(Adw.ApplicationWindow):
     def sidebar_drop(self, files, destination, target):
         sources = list(files.get_files())
         file = destination if isinstance(destination, Gio.File) else Gio.File.new_for_path(str(destination))
+        if admin_access.is_admin_file(file) or any(admin_access.is_admin_file(source) for source in sources):
+            self.notify(tr(admin_access.MESSAGE))
+            return
         action = self.active.negotiated_drop_action(target, sources, file)
         if action == Gdk.DragAction.LINK:
             self.create_file_links(sources, file)
@@ -1220,6 +1225,9 @@ class MirivueWindow(Adw.ApplicationWindow):
         pop.popup()
 
     def show_place_properties(self, file):
+        if admin_access.is_admin_file(file):
+            self.notify(tr(admin_access.MESSAGE))
+            return
         if file.get_path():
             self.show_folder_properties(Path(file.get_path()))
         else:
@@ -2015,6 +2023,9 @@ class MirivueWindow(Adw.ApplicationWindow):
                     self.new_tab(item.file)
 
     def create_file_links(self, files, destination):
+        if admin_access.is_admin_file(destination) or any(admin_access.is_admin_file(file) for file in files):
+            self.notify(tr(admin_access.MESSAGE))
+            return
         if not destination.get_path() or any(not file.get_path() for file in files):
             self.notify(tr('Les liens symboliques nécessitent des fichiers locaux.'))
             return

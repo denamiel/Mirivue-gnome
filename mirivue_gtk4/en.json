@@ -1440,5 +1440,7 @@
   "Ouvrir avec les droits administrateur ?": "Open with administrator privileges?",
   "Fichiers (Nautilus) ouvrira ce dossier dans une fenêtre distincte et pourra demander une authentification. Mirivue conservera ses droits habituels.": "Files (Nautilus) will open this folder in a separate window and may ask you to authenticate. Mirivue will keep its normal permissions.",
   "Ouvrir dans Fichiers": "Open in Files",
-  "Fichiers ou le service administrateur de GNOME est indisponible.": "Files or the GNOME administrator service is unavailable."
+  "Fichiers ou le service administrateur de GNOME est indisponible.": "Files or the GNOME administrator service is unavailable.",
+  "Un chemin absolu est requis.": "An absolute path is required.",
+  "Un dossier local est requis.": "A local directory is required."
 }

@@ -950,7 +950,13 @@ class Pane(Gtk.Box):
         dialog.set_close_response('cancel')
         dialog.set_response_appearance('open', Adw.ResponseAppearance.DESTRUCTIVE)
 
+        responded = False
+
         def response(_dialog, choice):
+            nonlocal responded
+            if responded:
+                return
+            responded = True
             if (choice != 'open' or self.closed or self.generation != generation
                     or self.directory_admin_candidate != path or not self.directory_error):
                 return
