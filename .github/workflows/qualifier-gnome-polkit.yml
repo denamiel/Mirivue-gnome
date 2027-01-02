@@ -1,0 +1,22 @@
+name: Préparer la qualification GNOME Wayland et Polkit (sans publication)
+on:
+  push:
+    branches: [codex/qualification-gnome-polkit]
+permissions:
+  contents: read
+jobs:
+  image:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/cache@v4
+        with:
+          path: ~/gnome-iso-cache
+          key: gnome-iso-${{ hashFiles('tests/testlab/gnome_vm/image.env') }}
+      - name: Vérifier signature et SHA256 de Fedora Workstation 45
+        run: bash tests/testlab/gnome_vm/recuperer_image.sh ~/gnome-iso-cache
+      - name: Vérifier disponibilité KVM sans modifier les permissions
+        run: stat -c '%n %a %U:%G' /dev/kvm
