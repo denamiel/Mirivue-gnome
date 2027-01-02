@@ -7,10 +7,12 @@ import sys
 import tarfile
 import tempfile
 import unittest
+from unittest.mock import patch
+import urllib.request
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'packaging'))
 from verifier_copr_publication import archive_files, verify_archive, verify_local_source
-from signed_copr import api, verify_result
+from signed_copr import api, verify_result, ExactRedirect
 
 PACKAGE='mirivue-gnome'
 BASELINE_ID=11647696
@@ -40,6 +42,20 @@ class SourceArchives(unittest.TestCase):
         with self.assertRaises(ValueError):
             archive_files(self.make_archive(names=('../escape',)))
         # GNOME compares deterministic file payload, not a git pax comment.
+
+    def test_refuse_unrelated_redirect_and_duplicate_build(self):
+        handler=ExactRedirect('https://packages.redhat.com/expected')
+        request=urllib.request.Request('https://download.copr.fedorainfracloud.org/results/fixture')
+        for wrong in ('https://example.invalid/expected','https://packages.redhat.com/other'):
+            with self.assertRaises(ValueError):
+                handler.redirect_request(request,None,301,'',{},wrong)
+        version=f'{BASELINE_VERSION}-{BASELINE_RELEASE}'
+        build={'id':BASELINE_ID,'ownername':'pdenams','projectname':'applications',
+               'source_package':{'name':PACKAGE,'version':version}}
+        duplicate=dict(build,id=BASELINE_ID+1)
+        with tempfile.TemporaryDirectory() as folder, patch('signed_copr.api',return_value={'items':[build,duplicate]}):
+            with self.assertRaises(ValueError):
+                verify_result(build,PACKAGE,BASELINE_VERSION,BASELINE_RELEASE,Path(folder))
 
     def test_real_unsigned_srpm_matches_exact_git_commit(self):
         srpm=Path(sys.argv[1])

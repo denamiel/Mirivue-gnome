@@ -12,7 +12,10 @@ import time
 import json
 import urllib.request
 from pathlib import PurePosixPath
-from signed_copr import verify_result
+_signed_spec = importlib.util.spec_from_file_location('mirivue_signed_copr', Path(__file__).with_name('signed_copr.py'))
+_signed = importlib.util.module_from_spec(_signed_spec)
+_signed_spec.loader.exec_module(_signed)
+verify_result = _signed.verify_result
 BASE = 'https://copr.fedorainfracloud.org/api_3/'
 TARGETS = {'fedora-44-x86_64', 'fedora-45-x86_64'}
 

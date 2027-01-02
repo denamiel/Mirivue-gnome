@@ -25,4 +25,8 @@ jobs:
           make -f .copr/Makefile srpm outdir=/tmp/mirivue-qualification-srpm
           test "$(find /tmp/mirivue-qualification-srpm -name '*.src.rpm' | wc -l)" = 1
       - name: Vérifier le véritable SRPM et les quatre RPM signés actuellement distribués
-        run: python3 tests/qualify_copr_source.py /tmp/mirivue-qualification-srpm/*.src.rpm
+        run: |
+          python3 packaging/preparer_envoi_copr.py /tmp/mirivue-qualification-srpm --commit "$(git rev-parse HEAD)" --run-id "$GITHUB_RUN_ID"
+          (cd /tmp/mirivue-qualification-srpm && sha256sum -c SHA256SUMS)
+          if python3 packaging/preparer_envoi_copr.py /tmp/mirivue-qualification-srpm --commit 0000000000000000000000000000000000000000 --run-id "$GITHUB_RUN_ID"; then exit 1; fi
+          python3 tests/qualify_copr_source.py /tmp/mirivue-qualification-srpm/*.src.rpm

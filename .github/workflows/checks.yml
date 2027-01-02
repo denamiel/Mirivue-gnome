@@ -148,13 +148,13 @@ jobs:
         run: python3 packaging/plan_rpm_publication.py
 
   publish-copr:
-    name: Publier COPR après validation (désactivé par défaut)
+    name: Préparer le SRPM commun après tous les contrôles
     if: github.ref == 'refs/heads/main' && vars.COPR_COMMON_ENABLED == 'true' && needs.publication-plan.outputs.publish == 'true'
     needs: [publication-plan, gtk, fedora, arch]
     runs-on: ubuntu-latest
     environment: publication-copr
     permissions:
-      contents: write
+      contents: read
     concurrency:
       group: copr-publication
       cancel-in-progress: false
@@ -162,7 +162,8 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - name: Avancer uniquement le commit testé vers le circuit commun
+          persist-credentials: false
+      - name: Vérifier à nouveau le commit et le plancher du dépôt commun
         id: advance
         env:
           TESTED_COMMIT: ${{ github.sha }}
@@ -170,12 +171,12 @@ jobs:
           git fetch origin main publication-commun
           if [ "$(git rev-parse origin/main)" != "$TESTED_COMMIT" ]; then
             echo 'Une version plus récente attend sa propre validation.'
-            echo 'verify=false' >> "$GITHUB_OUTPUT"
+            echo 'prepare=false' >> "$GITHUB_OUTPUT"
             exit 0
           fi
           if [ "$(git rev-parse origin/publication-commun)" = "$TESTED_COMMIT" ]; then
-            echo 'Publication déjà avancée vers ce commit ; reprise de sa vérification.'
-            echo 'verify=true' >> "$GITHUB_OUTPUT"
+            echo 'Commit déjà marqué publié ; ne pas préparer un second envoi.'
+            echo 'prepare=false' >> "$GITHUB_OUTPUT"
             exit 0
           fi
           git merge-base --is-ancestor origin/publication-commun "$TESTED_COMMIT"
@@ -183,10 +184,29 @@ jobs:
           git show "$TESTED_COMMIT:packaging/fedora/mirivue-gnome.spec" > "$RUNNER_TEMP/candidat.spec"
           python3 packaging/fedora/verifier-revision-publication.py "$RUNNER_TEMP/publie.spec" "$RUNNER_TEMP/candidat.spec"
           python3 packaging/fedora/stable_floor.py mirivue-gnome "$RUNNER_TEMP/candidat.spec" --published-spec "$RUNNER_TEMP/publie.spec" --require-new
-          git push origin "$TESTED_COMMIT:refs/heads/publication-commun"
-          echo 'verify=true' >> "$GITHUB_OUTPUT"
-      - name: Vérifier les RPM signés et les sources avec les outils Fedora
-        if: steps.advance.outputs.verify == 'true'
+          echo 'prepare=true' >> "$GITHUB_OUTPUT"
+      - name: Construire l’artefact source exact sans webhook ni écriture COPR
+        if: steps.advance.outputs.prepare == 'true'
+        env:
+          TESTED_COMMIT: ${{ github.sha }}
         run: |
-          docker run --rm --volume "$GITHUB_WORKSPACE:/src:ro" --workdir /src -e GITHUB_SHA fedora:45 \
-            bash -euc 'dnf -y install rpm-build cpio git python3 gnupg2; git config --global --add safe.directory /src; python3 packaging/verifier_copr_publication.py'
+          mkdir -p "$RUNNER_TEMP/publication-commune"
+          docker run --rm --volume "$GITHUB_WORKSPACE:/src:ro" --volume "$RUNNER_TEMP/publication-commune:/out" -e TESTED_COMMIT -e GITHUB_RUN_ID fedora:45 \
+            bash -euc 'dnf -y install rpm-build cpio git make python3 gnupg2;
+              git config --global --add safe.directory /src;
+              git clone --no-hardlinks --no-checkout /src /tmp/checkout;
+              cd /tmp/checkout;
+              git checkout --detach "$TESTED_COMMIT";
+              test "$(git rev-parse HEAD)" = "$TESTED_COMMIT";
+              make -f .copr/Makefile srpm outdir=/out;
+              python3 packaging/preparer_envoi_copr.py /out --commit "$TESTED_COMMIT" --run-id "$GITHUB_RUN_ID"'
+      - uses: actions/upload-artifact@v4
+        if: steps.advance.outputs.prepare == 'true'
+        with:
+          name: srpm-copr-commun-qualifie
+          path: ${{ runner.temp }}/publication-commune/
+          if-no-files-found: error
+          retention-days: 14
+      # An explicitly authorized submitter checks main, all CI, the live
+      # version floor and artifact hash immediately before uploading this SRPM.
+      # Only after the signed result is verified may publication-commun advance.
