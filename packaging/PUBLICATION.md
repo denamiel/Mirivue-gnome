@@ -84,8 +84,9 @@ Les mises à jour suivantes passent par `sudo pacman -Syu`.
 
 ## Fedora / COPR
 
-Conserver le projet COPR GNOME déjà utilisé. Pour vérifier ou recréer sa
-configuration, contrôler :
+Le [dépôt COPR commun](https://copr.fedorainfracloud.org/coprs/pdenams/applications/build/11647696/) distribue 1.0.8-3 pour Fedora 44 et 45 x86_64. Le [dépôt historique](https://copr.fedorainfracloud.org/coprs/pdenams/mirivue-gnome/build/11649199/) conserve 1.0.8-2.1 pendant la transition. Suivre le [guide de migration Fedora / COPR](https://github.com/denamiel/Mirivue/blob/main/FEDORA.md). La prochaine révision Fedora de la même version devra dépasser 3. Le circuit automatique commun reste en qualification ; ne pas le confondre avec la publication des paquets déjà signés.
+
+Pour vérifier la configuration SCM du circuit historique, contrôler :
 
 - Source SCM : Git ; URL `https://github.com/denamiel/Mirivue-gnome.git`.
 - Committish : la branche ou le tag explicitement choisi pour ce projet.
@@ -103,7 +104,7 @@ GitHub préexistante n'est pas nécessaire. Le `.spec` exécute les tests GTK.
 
 Une réussite Actions ne prouve pas une réussite COPR. Vérifier séparément le
 commit construit dans COPR, les environnements, la version du RPM et son
-installation. Après activation du projet sur le poste Fedora :
+installation. Après activation du dépôt commun et vérification de son empreinte selon le guide de migration :
 
 ```bash
 sudo dnf install mirivue-gnome

@@ -93,16 +93,24 @@ Télécharger le paquet `mirivue-gnome_*_all.deb` depuis les [Releases GitHub](h
 
 ### Fedora
 
-Conserver le projet COPR utilisé pour installer `mirivue-gnome`, puis :
+Les RPM stables sont disponibles dans le [dépôt COPR commun pdenams/applications](https://copr.fedorainfracloud.org/coprs/pdenams/applications/) pour Fedora 44 et 45 x86_64.
+
+Pour une première installation :
+
+```bash
+sudo dnf copr enable pdenams/applications
+sudo dnf install mirivue-gnome
+```
+
+Si Mirivue est déjà installé, suivez le [guide de migration Fedora / COPR](https://github.com/denamiel/Mirivue/blob/main/FEDORA.md). Le dépôt historique reste disponible pendant la transition ; les dépôts testing individuels restent distincts.
+
+Pour les mises à jour :
 
 ```bash
 sudo dnf upgrade --refresh mirivue-gnome
 ```
 
-Pour une première installation, activer le projet depuis sa page COPR avant
-`sudo dnf install mirivue-gnome`. Les environnements réellement distribués
-dépendent des constructions COPR réussies. GitHub Actions contrôle les paquets
-Fedora 44/45, sans prouver à lui seul leur publication dans COPR.
+Les environnements réellement distribués dépendent des constructions COPR réussies. Une réussite GitHub Actions ne prouve pas à elle seule une publication COPR.
 
 Les archives Actions et les installations manuelles restent distinctes du suivi
 par dépôt. L'AUR n'est pas utilisé par le dépôt Pacman Mirivue.
