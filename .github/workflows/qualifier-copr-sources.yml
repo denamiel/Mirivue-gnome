@@ -1,0 +1,48 @@
+name: Vérifier les sources et signatures COPR
+on:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  verify-source-and-signatures:
+    name: Sources et signatures Fedora ${{ matrix.fedora }}
+    runs-on: ubuntu-latest
+    container: fedora:${{ matrix.fedora }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        fedora: ['44','45']
+    steps:
+      - run: dnf -y install git make rpm-build cpio python3 gnupg2 dnf5
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Construire le SRPM local sans publication
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          make -f .copr/Makefile srpm outdir=/tmp/mirivue-qualification-srpm
+          test "$(find /tmp/mirivue-qualification-srpm -name '*.src.rpm' | wc -l)" = 1
+      - name: Vérifier le véritable SRPM et les quatre RPM signés actuellement distribués
+        run: |
+          python3 packaging/preparer_envoi_copr.py /tmp/mirivue-qualification-srpm --commit "$(git rev-parse HEAD)" --run-id "$GITHUB_RUN_ID"
+          (cd /tmp/mirivue-qualification-srpm && sha256sum -c SHA256SUMS)
+          if python3 packaging/preparer_envoi_copr.py /tmp/mirivue-qualification-srpm --commit 0000000000000000000000000000000000000000 --run-id "$GITHUB_RUN_ID"; then exit 1; fi
+          python3 tests/qualify_copr_source.py /tmp/mirivue-qualification-srpm/*.src.rpm
+  verify-exact-docker-artifact:
+    name: Préparation réelle de l’artefact (aucun envoi)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Exécuter le même préparateur que le futur circuit stable
+        run: |
+          bash packaging/preparer_artifact_copr.sh "$GITHUB_WORKSPACE" "$RUNNER_TEMP/copr-qualification-dry-run" "$(git rev-parse HEAD)" "$GITHUB_RUN_ID"
+          git diff --exit-code
+          if bash packaging/preparer_artifact_copr.sh "$GITHUB_WORKSPACE" "$RUNNER_TEMP/copr-invalid-dry-run" 0000000000000000000000000000000000000000 "$GITHUB_RUN_ID"; then exit 1; fi
+          test ! -e "$RUNNER_TEMP/copr-invalid-dry-run"
+          # The dry-run artifacts are deliberately not uploaded for submission.
