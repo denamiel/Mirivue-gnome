@@ -185,9 +185,8 @@ jobs:
           python3 packaging/fedora/stable_floor.py mirivue-gnome "$RUNNER_TEMP/candidat.spec" --published-spec "$RUNNER_TEMP/publie.spec" --require-new
           git push origin "$TESTED_COMMIT:refs/heads/publication-commun"
           echo 'verify=true' >> "$GITHUB_OUTPUT"
-      - name: Préparer la vérification du SRPM public
+      - name: Vérifier les RPM signés et les sources avec les outils Fedora
         if: steps.advance.outputs.verify == 'true'
-        run: sudo apt-get update && sudo apt-get install -y rpm2cpio cpio
-      - name: Vérifier la construction COPR avant la prochaine publication
-        if: steps.advance.outputs.verify == 'true'
-        run: python3 packaging/verifier_copr_publication.py
+        run: |
+          docker run --rm --volume "$GITHUB_WORKSPACE:/src:ro" --workdir /src -e GITHUB_SHA fedora:45 \
+            bash -euc 'dnf -y install rpm-build cpio git python3 gnupg2; git config --global --add safe.directory /src; python3 packaging/verifier_copr_publication.py'
