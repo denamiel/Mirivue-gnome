@@ -190,16 +190,7 @@ jobs:
         env:
           TESTED_COMMIT: ${{ github.sha }}
         run: |
-          mkdir -p "$RUNNER_TEMP/publication-commune"
-          docker run --rm --volume "$GITHUB_WORKSPACE:/src:ro" --volume "$RUNNER_TEMP/publication-commune:/out" -e TESTED_COMMIT -e GITHUB_RUN_ID fedora:45 \
-            bash -euc 'dnf -y install rpm-build cpio git make python3 gnupg2;
-              git config --global --add safe.directory /src;
-              git clone --no-hardlinks --no-checkout /src /tmp/checkout;
-              cd /tmp/checkout;
-              git checkout --detach "$TESTED_COMMIT";
-              test "$(git rev-parse HEAD)" = "$TESTED_COMMIT";
-              make -f .copr/Makefile srpm outdir=/out;
-              python3 packaging/preparer_envoi_copr.py /out --commit "$TESTED_COMMIT" --run-id "$GITHUB_RUN_ID"'
+          bash packaging/preparer_artifact_copr.sh "$GITHUB_WORKSPACE" "$RUNNER_TEMP/publication-commune" "$TESTED_COMMIT" "$GITHUB_RUN_ID"
       - uses: actions/upload-artifact@v4
         if: steps.advance.outputs.prepare == 'true'
         with:

@@ -62,6 +62,7 @@ def prepare_key(root):
         raise ValueError('COPR signing key changed or unexpected key included')
     db = root / 'rpmdb'
     db.mkdir()
+    subprocess.run(['rpm','--dbpath',str(db),'--initdb'],check=True)
     subprocess.run(['rpmkeys','--dbpath',str(db),'--import',str(key)],check=True)
     return db
 
@@ -84,6 +85,61 @@ def check_rpm(path, db, package, version, release, arch):
     print('COPR_SIGNED_RPM_OK',path.name,FINGERPRINT,flush=True)
 
 
+def repo_rows(result, package, version, release, repoid):
+    """Select the exact NEVRA and prove both arches originate in our sole repo."""
+    expected = {(package, f'{version}-{release}', arch, repoid)
+                for arch in ('src', ARCHES[package])}
+    found = []
+    for line in result.splitlines():
+        if '|' not in line:
+            continue
+        fields = line.strip().split('|')
+        if len(fields) != 4:
+            raise ValueError('Unexpected DNF repository record format')
+        name, evr, arch, repo = fields
+        if name == package and evr.removeprefix('0:') == f'{version}-{release}':
+            found.append((name,evr.removeprefix('0:'),arch,repo))
+    if len(found) != len(expected) or set(found) != expected:
+        raise ValueError(f'Exact RPMs not uniquely available from the common repository: {found}')
+
+
+def download_published(root, target, package, version, release):
+    # COPR's old result URL now redirects through Pulp and its CDN. Use the
+    # supported DNF5 repository metadata route, previously qualified on Fedora
+    # 44/45, not a guessed redirect chain. No persistent repository changes,
+    # package installation, authentication or other repositories are involved.
+    if target not in TARGETS or package not in ARCHES:
+        raise ValueError('Unexpected target or package')
+    repo = 'mirivue-copr-common-' + target
+    folder = root / target
+    folder.mkdir()
+    cache = folder / 'cache'
+    cache.mkdir()
+    args = ['dnf5', '--releasever='+target.split('-')[1], '--forcearch=x86_64',
+            '--repofrompath='+repo+','+BACKEND+target+'/', '--repo='+repo,
+            '--setopt=cachedir='+str(cache), '--setopt=system_cachedir='+str(cache),
+            '--setopt='+repo+'.gpgcheck=1', '--setopt='+repo+'.sslverify=1',
+            '--setopt='+repo+'.skip_if_unavailable=0',
+            '--setopt='+repo+'.gpgkey='+ (root/'pubkey.gpg').resolve().as_uri()]
+    # DNF verifies payload checksums against repository metadata. The
+    # independently pinned RPM signature and header are checked afterwards.
+    result = checked_output(args+['--refresh','repoquery','--available',
+                 '--queryformat','%{name}|%{evr}|%{arch}|%{repoid}\\n', package])
+    repo_rows(result,package,version,release,repo)
+    specs = [f'{package}-{version}-{release}.{arch}' for arch in sorted({'src',ARCHES[package]})]
+    subprocess.run(args + ['download','--destdir='+str(folder),*specs],check=True,timeout=180)
+    expected = {spec+'.rpm' for spec in specs}
+    downloaded = {f.name for f in folder.glob('*.rpm')}
+    if downloaded != expected:
+        raise ValueError('DNF did not download exactly the requested RPMs')
+    for filename in sorted(expected):
+        path = folder / filename
+        if path.is_symlink() or not path.is_file() or not 0 < path.stat().st_size <= 128*1024*1024:
+            raise ValueError('Unexpected downloaded RPM file')
+    print('COPR_DNF_EXACT_REPOSITORY_OK',target,repo,flush=True)
+    return folder
+
+
 def verify_result(build, package, version, release, root, source_checker=None):
     if (package not in ARCHES or build.get('ownername') != 'pdenams' or
         build.get('projectname') != 'applications' or
@@ -92,8 +148,7 @@ def verify_result(build, package, version, release, root, source_checker=None):
         type(build.get('id')) is not int or build['id'] <= 0):
         raise ValueError('Wrong COPR build owner/project/package/version')
     ident = build['id']
-    # COPR redirects build result RPMs to its Red Hat Pulp repository,
-    # whose path is NEVRA-specific, not build-id-specific. Require exactly one
+    # DNF repository metadata is NEVRA-specific, not build-id-specific. Require exactly one
     # matching build (including queued or failed duplicate NEVRAs) before
     # trusting that published path; recheck after all downloads.
     def unique_build():
@@ -138,11 +193,10 @@ def verify_result(build, package, version, release, root, source_checker=None):
             any(p.get('name') != package or p.get('version') != version or p.get('release') != r
                 or p.get('epoch') not in (None,0,'0') for p in packages)):
             raise ValueError('Unexpected built packages for '+target)
+        folder = download_published(root,target,package,version,r)
         for arch in sorted(expected_arch):
             filename = f'{package}-{version}-{r}.{arch}.rpm'
-            path = root / filename
-            pulp = f'https://packages.redhat.com/api/pulp-content/public-copr/pdenams/applications/{target}/Packages/{package[0]}/{filename}'
-            download(chroot['result_url'] + filename,path,128*1024*1024,redirect=pulp)
+            path = folder / filename
             check_rpm(path,db,package,version,r,arch)
             if arch == 'src' and source_checker is not None:
                 source_checker(path,version)

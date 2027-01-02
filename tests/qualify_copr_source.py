@@ -12,7 +12,7 @@ import urllib.request
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'packaging'))
 from verifier_copr_publication import archive_files, verify_archive, verify_local_source
-from signed_copr import api, verify_result, ExactRedirect
+from signed_copr import api, verify_result, ExactRedirect, repo_rows, ARCHES
 
 PACKAGE='mirivue-gnome'
 BASELINE_ID=11647696
@@ -57,6 +57,18 @@ class SourceArchives(unittest.TestCase):
             with self.assertRaises(ValueError):
                 verify_result(build,PACKAGE,BASELINE_VERSION,BASELINE_RELEASE,Path(folder))
 
+    def test_require_exact_sources_and_binary_in_one_repository(self):
+        repo='qualification'
+        ref=BASELINE_RELEASE + '.fc44'
+        binary=f'{PACKAGE}|{BASELINE_VERSION}-{ref}|{ARCHES[PACKAGE]}|{repo}'
+        source=f'{PACKAGE}|0:{BASELINE_VERSION}-{ref}|src|{repo}'
+        repo_rows(binary+'\n'+source,PACKAGE,BASELINE_VERSION,ref,repo)
+        for invalid in (binary, binary+'\n'+source.replace(repo,'foreign'),
+                        binary+'\n'+source+'\n'+source,
+                        binary+'\n'+source.replace('|src|','|x86_64|')):
+            with self.assertRaises(ValueError):
+                repo_rows(invalid,PACKAGE,BASELINE_VERSION,ref,repo)
+    
     def test_real_unsigned_srpm_matches_exact_git_commit(self):
         srpm=Path(sys.argv[1])
         self.assertTrue(srpm.is_file())
