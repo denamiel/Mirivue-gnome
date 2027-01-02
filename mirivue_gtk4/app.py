@@ -50,7 +50,7 @@ from .clipboard_transfer import (
     decode_files,
     unique_destination,
 )
-from . import dialogs
+from . import dialogs, admin_access
 
 
 # Compatibility helpers kept for installer smoke checks.
@@ -902,6 +902,9 @@ class MirivueWindow(Adw.ApplicationWindow):
             file = Gio.File.new_for_uri(str(folder))
         else:
             file = Gio.File.new_for_path(str(folder))
+        if admin_access.is_admin_file(file):
+            self.notify(tr(admin_access.MESSAGE))
+            return
         path = file.get_path()
         if path and not Path(path).is_dir():
             self.notify(tr('Dossier inaccessible.'))
@@ -915,6 +918,9 @@ class MirivueWindow(Adw.ApplicationWindow):
         return pane
 
     def navigate_file(self, pane, file):
+        if admin_access.is_admin_file(file):
+            self.notify(tr(admin_access.MESSAGE))
+            return
         uri = file.get_uri()
         if uri.startswith('trash:'):
             pane.open_trash()
@@ -1120,6 +1126,8 @@ class MirivueWindow(Adw.ApplicationWindow):
         # synthesize XDG folders or deduplicate them against the fixed Home row:
         # Nautilus treats every saved bookmark as an ordinary removable entry.
         for uri, label in read_bookmarks():
+            if admin_access.is_admin_uri(uri):
+                continue
             file = Gio.File.new_for_uri(uri)
             local_path = file.get_path()
             value = Path(local_path) if local_path else uri
@@ -1142,6 +1150,8 @@ class MirivueWindow(Adw.ApplicationWindow):
         device_entries = []
         for mount in mounts:
             root = mount.get_root()
+            if admin_access.is_admin_file(root):
+                continue
             local = root.get_path()
             path = Path(local) if local else root.get_uri()
             device_entries.append(
@@ -1168,6 +1178,9 @@ class MirivueWindow(Adw.ApplicationWindow):
     def sidebar_drop(self, files, destination, target):
         sources = list(files.get_files())
         file = destination if isinstance(destination, Gio.File) else Gio.File.new_for_path(str(destination))
+        if admin_access.is_admin_file(file) or any(admin_access.is_admin_file(source) for source in sources):
+            self.notify(tr(admin_access.MESSAGE))
+            return
         action = self.active.negotiated_drop_action(target, sources, file)
         if action == Gdk.DragAction.LINK:
             self.create_file_links(sources, file)
@@ -1212,6 +1225,9 @@ class MirivueWindow(Adw.ApplicationWindow):
         pop.popup()
 
     def show_place_properties(self, file):
+        if admin_access.is_admin_file(file):
+            self.notify(tr(admin_access.MESSAGE))
+            return
         if file.get_path():
             self.show_folder_properties(Path(file.get_path()))
         else:
@@ -1353,6 +1369,9 @@ class MirivueWindow(Adw.ApplicationWindow):
 
     def open_gio_location(self, file, pane=None):
         """Use local mounts in the pane and GIO for remote URI browsing."""
+        if admin_access.is_admin_file(file):
+            self.notify(tr(admin_access.MESSAGE))
+            return
         pane = pane or self.active
         path = file.get_path()
         if path and Path(path).is_dir():
@@ -2004,6 +2023,9 @@ class MirivueWindow(Adw.ApplicationWindow):
                     self.new_tab(item.file)
 
     def create_file_links(self, files, destination):
+        if admin_access.is_admin_file(destination) or any(admin_access.is_admin_file(file) for file in files):
+            self.notify(tr(admin_access.MESSAGE))
+            return
         if not destination.get_path() or any(not file.get_path() for file in files):
             self.notify(tr('Les liens symboliques nécessitent des fichiers locaux.'))
             return
@@ -2123,6 +2145,9 @@ class MirivueWindow(Adw.ApplicationWindow):
         return answer[0]
 
     def gio_transfer(self, files, destination, move=False, confirmed_merge=False, clipboard_cut=False):
+        if admin_access.is_admin_file(destination) or any(admin_access.is_admin_file(file) for file in files):
+            self.notify(tr(admin_access.MESSAGE))
+            return
         if not files:
             return
         def work(_path, cancelled, report):
@@ -2637,6 +2662,9 @@ class MirivueWindow(Adw.ApplicationWindow):
         dialogs.text_input(self, tr('Nouveau dossier'), file_moves.untitled_folder_name(folder), done)
 
     def new_from_template(self, file):
+        if admin_access.is_admin_file(file):
+            self.notify(tr(admin_access.MESSAGE))
+            return
         if self.active.remote_file is not None or self.active.is_trash or self.active.is_starred:
             return
         destination = self.active.folder

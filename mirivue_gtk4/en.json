@@ -1,4 +1,6 @@
 {
+  "Lecture du dossier impossible": "Unable to read this folder",
+  "Autorisation requise": "Authorization required",
   "Dossier personnel": "Home Folder",
   "Favoris": "Starred",
   "Système de fichiers": "File System",
@@ -1432,5 +1434,13 @@
   " Le compagnon XMP source a été conservé.": " The source XMP sidecar was kept.",
   "La source ou la destination a changé ; opération interrompue.": "The source or destination changed; operation stopped.",
   "Le remplacement a été réalisé, mais la synchronisation du système de fichiers n’a pas pu être confirmée.": "Replacement completed, but filesystem synchronization could not be confirmed.",
-  "Le remplacement a été réalisé, mais un élément existe de nouveau à la source. Il a été conservé.": "Replacement completed, but an item exists again at the source. It was kept."
+  "Le remplacement a été réalisé, mais un élément existe de nouveau à la source. Il a été conservé.": "Replacement completed, but an item exists again at the source. It was kept.",
+  "Les emplacements administrateur s’ouvrent uniquement dans Fichiers.": "Administrator locations open only in Files.",
+  "Ouvrir dans Fichiers (administrateur)": "Open in Files (administrator)",
+  "Ouvrir avec les droits administrateur ?": "Open with administrator privileges?",
+  "Fichiers (Nautilus) ouvrira ce dossier dans une fenêtre distincte et pourra demander une authentification. Mirivue conservera ses droits habituels.": "Files (Nautilus) will open this folder in a separate window and may ask you to authenticate. Mirivue will keep its normal permissions.",
+  "Ouvrir dans Fichiers": "Open in Files",
+  "Fichiers ou le service administrateur de GNOME est indisponible.": "Files or the GNOME administrator service is unavailable.",
+  "Un chemin absolu est requis.": "An absolute path is required.",
+  "Un dossier local est requis.": "A local directory is required."
 }

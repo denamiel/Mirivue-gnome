@@ -13,6 +13,7 @@ from .core import metadata, gio_backend, folder_search, renaming, trash as trash
 from .core.panel_status import summarize
 from .model_summary import ModelSummary
 from .navigation import LocationBar
+from . import admin_access
 
 
 def natural_key(text):
@@ -79,6 +80,8 @@ class Pane(Gtk.Box):
         self.remote_entries = []
         self.remote_model = None
         self.remote_can_write = False
+        self.directory_error = None
+        self.directory_admin_candidate = None
         self.folder_style_ready = False
         self.restoring_folder_style = False
         self.local_view = window.state.settings['pane_views'][width_slot]
@@ -300,6 +303,9 @@ class Pane(Gtk.Box):
         self.no_results_icons = self.make_no_results()
         icons.add_overlay(self.no_results_icons)
         self.stack.add_named(icons, 'icons')
+        self.directory_banner = Adw.Banner(revealed=False)
+        self.directory_banner.connect('button-clicked', self.open_admin_external)
+        self.append(self.directory_banner)
         self.append(self.stack)
         remote_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         self.remote_list = Gtk.ListBox(selection_mode=Gtk.SelectionMode.MULTIPLE, vexpand=True)
@@ -643,7 +649,8 @@ class Pane(Gtk.Box):
 
     def update_search_empty(self):
         empty = (
-            self.search_box.get_visible()
+            not self.directory_error
+            and self.search_box.get_visible()
             and bool(self.search.get_text().strip() or self.criteria or self.type_filter != 'all')
             and self.filtered.get_n_items() == 0
             and self.search_finished
@@ -704,6 +711,7 @@ class Pane(Gtk.Box):
         return True
 
     def reset_search_for_navigation(self, keep_search=False):
+        self.clear_directory_error()
         popover = getattr(self, 'rename_popover', None)
         if popover is not None:
             popover.popdown()
@@ -754,7 +762,7 @@ class Pane(Gtk.Box):
 
     def start_recursive_search(self, serial):
         self.search_timer = 0
-        if self.closed or serial != self.search_serial or not self.search_box.get_visible():
+        if self.closed or self.directory_error or serial != self.search_serial or not self.search_box.get_visible():
             return GLib.SOURCE_REMOVE
         self.cancel.set()
         self.cancel = threading.Event()
@@ -883,8 +891,85 @@ class Pane(Gtk.Box):
         for widget in (self.loading_details, self.loading_icons):
             widget.set_visible(loading)
 
+    def clear_directory_error(self):
+        self.directory_error = None
+        self.directory_admin_candidate = None
+        self.directory_banner.set_button_label(None)
+        self.directory_banner.set_revealed(False)
+        self.directory_banner.set_tooltip_text(None)
+
+    def finish_directory_error(self, generation, error):
+        """Keep a failed inventory distinct from an empty directory."""
+        if self.closed or generation != self.generation:
+            return False
+        denied = isinstance(error, PermissionError) or (
+            isinstance(error, GLib.Error) and error.matches(
+                Gio.io_error_quark(), Gio.IOErrorEnum.PERMISSION_DENIED)
+        )
+        self.directory_error = tr('Autorisation requise') if denied else tr('Lecture du dossier impossible')
+        self.directory_admin_candidate = (
+            self.folder if denied and self.remote_file is None and not self.is_trash
+            and not self.is_starred and admin_access.available() else None
+        )
+        self.directory_banner.set_button_label(
+            tr('Ouvrir dans Fichiers (administrateur)') if self.directory_admin_candidate is not None else None)
+        self.directory_banner.set_title(self.directory_error)
+        self.directory_banner.set_tooltip_text(str(error))
+        self.directory_banner.set_revealed(True)
+        self.set_loading(False)
+        self.search_finished = False
+        # A partial or inaccessible listing must not look complete, or leave
+        # stale rows available for file operations.
+        self.items.clear()
+        self.store.remove_all()
+        self.remote_entries = []
+        self.remote_can_write = False
+        if self.monitor is not None:
+            self.monitor.cancel()
+            self.monitor = None
+        self.changed.clear()
+        self.update_panel_status()
+        if self.window.navigation_pane is self:
+            self.window.navigation_pane = None
+        if self.window.active is self:
+            self.window.sync_toggle_actions()
+        return False
+
+    def open_admin_external(self, *_args):
+        path = self.directory_admin_candidate
+        generation = self.generation
+        if self.closed or path is None or not self.directory_error or not admin_access.available():
+            return None
+        dialog = Adw.AlertDialog(
+            heading=tr('Ouvrir avec les droits administrateur ?'),
+            body=tr('Fichiers (Nautilus) ouvrira ce dossier dans une fenêtre distincte et pourra demander une authentification. Mirivue conservera ses droits habituels.') + '\n\n' + str(path),
+        )
+        dialog.add_response('cancel', tr('Annuler'))
+        dialog.add_response('open', tr('Ouvrir dans Fichiers'))
+        dialog.set_default_response('cancel')
+        dialog.set_close_response('cancel')
+        dialog.set_response_appearance('open', Adw.ResponseAppearance.DESTRUCTIVE)
+
+        responded = False
+
+        def response(_dialog, choice):
+            nonlocal responded
+            if responded:
+                return
+            responded = True
+            if (choice != 'open' or self.closed or self.generation != generation
+                    or self.directory_admin_candidate != path or not self.directory_error):
+                return
+            try:
+                admin_access.launch(path)
+            except (OSError, GLib.Error, ValueError):
+                self.window.notify(tr('Fichiers ou le service administrateur de GNOME est indisponible.'))
+        dialog.connect('response', response)
+        dialog.present(self.window)
+        return dialog
+
     def finish_loading(self, generation):
-        if self.search_recursive_active:
+        if self.search_recursive_active or self.directory_error:
             return False
         if generation == self.generation and not self.closed:
             self.set_loading(False)
@@ -1305,6 +1390,11 @@ class Pane(Gtk.Box):
 
     def update_panel_status(self):
         """Keep each pane's count, error total, and free space with its own view."""
+        if self.directory_error:
+            self.panel_count.set_label(self.directory_error)
+            self.panel_free.set_label('—')
+            self.update_search_empty()
+            return
         index = getattr(self, 'status_index', None)
         if index is not None:
             self.panel_count.set_label(index.text(self.selected()))
@@ -1726,6 +1816,9 @@ class Pane(Gtk.Box):
 
     def open_remote(self, file, remember=True, keep_search=False):
         """GIO inventory displayed through the same native list/grid models."""
+        if admin_access.is_admin_file(file):
+            self.window.notify(tr(admin_access.MESSAGE))
+            return
         self.stop_remote_listing()
         self.reset_search_for_navigation(keep_search)
         self.cancel.set()
@@ -1764,19 +1857,27 @@ class Pane(Gtk.Box):
         # Use GIO's native monitor separately, keeping inventory in GTK.
         model.set_monitored(False)
         self.remote_model = model
+        displayed = []  # Preserve the source model positions even for blocked targets.
 
         def changed(source, position, removed, added):
-            if self.closed or generation != self.generation or self.remote_model is not source:
+            if self.closed or generation != self.generation or self.remote_model is not source or self.directory_error:
                 return
             replacements = []
             for index in range(position, position + added):
                 info = source.get_item(index)
+                target = info.get_attribute_string('standard::target-uri') if info.has_attribute('standard::target-uri') else None
+                if admin_access.is_admin_uri(target):
+                    replacements.append(None)
+                    continue
                 item = Item(gio_backend.row_from_info(file, info))
                 if info.get_attribute_boolean('thumbnail::is-valid'):
                     item.thumbnail = info.get_attribute_byte_string('thumbnail::path') or ''
                     item.thumbnail_visible = bool(item.thumbnail and self.window.state.settings['thumbnails'])
                 replacements.append(item)
-            self.store.splice(position, removed, replacements)
+            offset = sum(item is not None for item in displayed[:position])
+            count = sum(item is not None for item in displayed[position:position + removed])
+            displayed[position:position + removed] = replacements
+            self.store.splice(offset, count, [item for item in replacements if item is not None])
             self.items = {self.store.get_item(i).file.get_uri(): self.store.get_item(i)
                           for i in range(self.store.get_n_items())}
             self.remote_entries = [(item.name, item.file, item.row.is_dir, item.row.sort_values[1],
@@ -1803,7 +1904,13 @@ class Pane(Gtk.Box):
             if not source.is_loading():
                 error = source.get_error()
                 if error:
-                    self.window.notify(error.message)
+                    self.finish_directory_error(generation, error)
+                    self.remote_empty_title.set_label(self.directory_error)
+                    self.remote_empty_detail.set_label(error.message)
+                    self.remote_content.set_visible_child_name('empty')
+                    return
+                if self.directory_error:
+                    return
                 self.remote_empty_title.set_label(tr('Aucune connexion connue') if network_root
                                                   else tr('Ce dossier est vide'))
                 self.remote_empty_detail.set_label(tr('Saisir une adresse pour se connecter à un emplacement réseau.')
@@ -1812,6 +1919,7 @@ class Pane(Gtk.Box):
 
         model.connect('items-changed', changed)
         model.connect('notify::loading', loading)
+        model.connect('notify::error', loading)
         model.set_file(file)
         loading(model, None)
 
@@ -1822,19 +1930,20 @@ class Pane(Gtk.Box):
             return False
 
         def directory_changed(*_args):
-            if self.closed or generation != self.generation:
+            if self.closed or generation != self.generation or self.directory_error:
                 return
             if not getattr(self, 'remote_reload_timer', 0):
                 self.remote_reload_timer = GLib.timeout_add(100, reload_directory)
 
-        try:
-            self.monitor = file.monitor_directory(Gio.FileMonitorFlags.WATCH_MOVES, None)
-            self.monitor.connect('changed', directory_changed)
-        except GLib.Error:
-            self.monitor = None
+        if not self.directory_error:
+            try:
+                self.monitor = file.monitor_directory(Gio.FileMonitorFlags.WATCH_MOVES, None)
+                self.monitor.connect('changed', directory_changed)
+            except GLib.Error:
+                self.monitor = None
 
         def permissions(source, result):
-            if self.closed or generation != self.generation:
+            if self.closed or generation != self.generation or self.directory_error:
                 return
             try:
                 info = source.query_info_finish(result)
@@ -1845,7 +1954,7 @@ class Pane(Gtk.Box):
                 self.window.sync_toggle_actions()
 
         self.remote_can_write = False
-        if not network_root:
+        if not network_root and not self.directory_error:
             file.query_info_async('access::can-write', Gio.FileQueryInfoFlags.NONE,
                                   GLib.PRIORITY_DEFAULT, None, permissions)
 
@@ -2067,8 +2176,7 @@ class Pane(Gtk.Box):
             self.deliver(self.finish_loading, cancel, generation)
             self.enrich(paths, generation, cancel)
         except OSError as error:
-            GLib.idle_add(self.finish_loading, generation)
-            GLib.idle_add(self.window.notify, str(error))
+            self.deliver(self.finish_directory_error, cancel, generation, error)
 
     def enrich(self, paths, generation, cancel):
         for path in paths:
@@ -2137,7 +2245,7 @@ class Pane(Gtk.Box):
         return False
 
     def add_rows(self, generation, rows):
-        if generation != self.generation or self.closed:
+        if generation != self.generation or self.closed or self.directory_error:
             return False
         if self.search_recursive_active:
             return False
@@ -2326,7 +2434,7 @@ class Pane(Gtk.Box):
         GLib.idle_add(receive)
 
     def changed_event(self, monitor, file, other, event, generation):
-        if generation != self.generation:
+        if generation != self.generation or self.directory_error:
             return
         for f in (file, other):
             if f and f.get_path():
@@ -2338,7 +2446,7 @@ class Pane(Gtk.Box):
         self.change_timer = 0
         paths = [Path(p) for p in self.changed]
         self.changed.clear()
-        if self.closed:
+        if self.closed or self.directory_error:
             return False
         update = []
         for path in paths:

@@ -102,10 +102,44 @@ jobs:
             dist/aur/PKGBUILD
             dist/aur/.SRCINFO
 
+  access:
+    name: Refus d'accès réel GTK/GIO Fedora ${{ matrix.fedora }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        fedora: ['44', '45']
+    container: fedora:${{ matrix.fedora }}
+    steps:
+      - name: Préparer les dépendances
+        run: dnf -y install git rpm-build python3 dnf5-plugins shadow-utils util-linux
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Tester deux comptes distincts sans privilège
+        shell: bash
+        run: |
+          set -euo pipefail
+          dnf -y builddep packaging/fedora/mirivue-gnome.spec
+          useradd -m mirivue-probe
+          useradd -M fixture-owner
+          fixture=$(mktemp -d)
+          chmod 755 "$fixture"
+          install -d -o fixture-owner -g fixture-owner -m 700 "$fixture/protected"
+          printf 'synthetic data only\n' > "$fixture/protected/protected.txt"
+          chown fixture-owner:fixture-owner "$fixture/protected/protected.txt"
+          chmod 600 "$fixture/protected/protected.txt"
+          before=$(stat -c '%u:%g:%a' "$fixture/protected" "$fixture/protected/protected.txt")
+          hash=$(sha256sum "$fixture/protected/protected.txt")
+          runuser -u mirivue-probe -- test ! -r "$fixture/protected"
+          runuser -u mirivue-probe -- env PYTHONPATH="$GITHUB_WORKSPACE" MIRIVUE_ACCESS_FIXTURE="$fixture/protected" GSK_RENDERER=cairo LANGUAGE=fr LC_ALL=C.UTF-8 xvfb-run -a dbus-run-session -- /usr/bin/python3 -m unittest discover -s "$GITHUB_WORKSPACE/tests" -p test_directory_access.py -v
+          test "$before" = "$(stat -c '%u:%g:%a' "$fixture/protected" "$fixture/protected/protected.txt")"
+          test "$hash" = "$(sha256sum "$fixture/protected/protected.txt")"
+          echo MIRIVUE_REAL_NONROOT_DIRECTORY_ACCESS_OK
   release:
     name: Publier une version validée
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [gtk, fedora, arch]
+    needs: [gtk, fedora, arch, access]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -150,7 +184,7 @@ jobs:
   publish-copr:
     name: Préparer le SRPM commun après tous les contrôles
     if: github.ref == 'refs/heads/main' && vars.COPR_COMMON_ENABLED == 'true' && needs.publication-plan.outputs.publish == 'true'
-    needs: [publication-plan, gtk, fedora, arch]
+    needs: [publication-plan, gtk, fedora, arch, access]
     runs-on: ubuntu-latest
     environment: publication-copr
     permissions:

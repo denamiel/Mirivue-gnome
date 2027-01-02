@@ -120,7 +120,7 @@ class BreadcrumbTests(unittest.TestCase):
         from types import SimpleNamespace
         from mirivue_gtk4.pane import Pane
 
-        left = SimpleNamespace(closed=False, generation=4, search_recursive_active=False)
+        left = SimpleNamespace(closed=False, generation=4, search_recursive_active=False, directory_error=None)
         right = SimpleNamespace()
         activated = []
         window = SimpleNamespace(
