@@ -13,6 +13,7 @@ from .core import metadata, gio_backend, folder_search, renaming, trash as trash
 from .core.panel_status import summarize
 from .model_summary import ModelSummary
 from .navigation import LocationBar
+from . import admin_access
 
 
 def natural_key(text):
@@ -80,6 +81,7 @@ class Pane(Gtk.Box):
         self.remote_model = None
         self.remote_can_write = False
         self.directory_error = None
+        self.directory_admin_candidate = None
         self.folder_style_ready = False
         self.restoring_folder_style = False
         self.local_view = window.state.settings['pane_views'][width_slot]
@@ -302,6 +304,7 @@ class Pane(Gtk.Box):
         icons.add_overlay(self.no_results_icons)
         self.stack.add_named(icons, 'icons')
         self.directory_banner = Adw.Banner(revealed=False)
+        self.directory_banner.connect('button-clicked', self.open_admin_external)
         self.append(self.directory_banner)
         self.append(self.stack)
         remote_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
@@ -890,6 +893,8 @@ class Pane(Gtk.Box):
 
     def clear_directory_error(self):
         self.directory_error = None
+        self.directory_admin_candidate = None
+        self.directory_banner.set_button_label(None)
         self.directory_banner.set_revealed(False)
         self.directory_banner.set_tooltip_text(None)
 
@@ -902,6 +907,12 @@ class Pane(Gtk.Box):
                 Gio.io_error_quark(), Gio.IOErrorEnum.PERMISSION_DENIED)
         )
         self.directory_error = tr('Autorisation requise') if denied else tr('Lecture du dossier impossible')
+        self.directory_admin_candidate = (
+            self.folder if denied and self.remote_file is None and not self.is_trash
+            and not self.is_starred and admin_access.available() else None
+        )
+        self.directory_banner.set_button_label(
+            tr('Ouvrir dans Fichiers (administrateur)') if self.directory_admin_candidate is not None else None)
         self.directory_banner.set_title(self.directory_error)
         self.directory_banner.set_tooltip_text(str(error))
         self.directory_banner.set_revealed(True)
@@ -923,6 +934,33 @@ class Pane(Gtk.Box):
         if self.window.active is self:
             self.window.sync_toggle_actions()
         return False
+
+    def open_admin_external(self, *_args):
+        path = self.directory_admin_candidate
+        generation = self.generation
+        if self.closed or path is None or not self.directory_error or not admin_access.available():
+            return None
+        dialog = Adw.AlertDialog(
+            heading=tr('Ouvrir avec les droits administrateur ?'),
+            body=tr('Fichiers (Nautilus) ouvrira ce dossier dans une fenêtre distincte et pourra demander une authentification. Mirivue conservera ses droits habituels.') + '\n\n' + str(path),
+        )
+        dialog.add_response('cancel', tr('Annuler'))
+        dialog.add_response('open', tr('Ouvrir dans Fichiers'))
+        dialog.set_default_response('cancel')
+        dialog.set_close_response('cancel')
+        dialog.set_response_appearance('open', Adw.ResponseAppearance.DESTRUCTIVE)
+
+        def response(_dialog, choice):
+            if (choice != 'open' or self.closed or self.generation != generation
+                    or self.directory_admin_candidate != path or not self.directory_error):
+                return
+            try:
+                admin_access.launch(path)
+            except (OSError, GLib.Error, ValueError):
+                self.window.notify(tr('Fichiers ou le service administrateur de GNOME est indisponible.'))
+        dialog.connect('response', response)
+        dialog.present(self.window)
+        return dialog
 
     def finish_loading(self, generation):
         if self.search_recursive_active or self.directory_error:
@@ -1772,6 +1810,9 @@ class Pane(Gtk.Box):
 
     def open_remote(self, file, remember=True, keep_search=False):
         """GIO inventory displayed through the same native list/grid models."""
+        if admin_access.is_admin_file(file):
+            self.window.notify(tr(admin_access.MESSAGE))
+            return
         self.stop_remote_listing()
         self.reset_search_for_navigation(keep_search)
         self.cancel.set()
@@ -1810,6 +1851,7 @@ class Pane(Gtk.Box):
         # Use GIO's native monitor separately, keeping inventory in GTK.
         model.set_monitored(False)
         self.remote_model = model
+        displayed = []  # Preserve the source model positions even for blocked targets.
 
         def changed(source, position, removed, added):
             if self.closed or generation != self.generation or self.remote_model is not source or self.directory_error:
@@ -1817,12 +1859,19 @@ class Pane(Gtk.Box):
             replacements = []
             for index in range(position, position + added):
                 info = source.get_item(index)
+                target = info.get_attribute_string('standard::target-uri') if info.has_attribute('standard::target-uri') else None
+                if admin_access.is_admin_uri(target):
+                    replacements.append(None)
+                    continue
                 item = Item(gio_backend.row_from_info(file, info))
                 if info.get_attribute_boolean('thumbnail::is-valid'):
                     item.thumbnail = info.get_attribute_byte_string('thumbnail::path') or ''
                     item.thumbnail_visible = bool(item.thumbnail and self.window.state.settings['thumbnails'])
                 replacements.append(item)
-            self.store.splice(position, removed, replacements)
+            offset = sum(item is not None for item in displayed[:position])
+            count = sum(item is not None for item in displayed[position:position + removed])
+            displayed[position:position + removed] = replacements
+            self.store.splice(offset, count, [item for item in replacements if item is not None])
             self.items = {self.store.get_item(i).file.get_uri(): self.store.get_item(i)
                           for i in range(self.store.get_n_items())}
             self.remote_entries = [(item.name, item.file, item.row.is_dir, item.row.sort_values[1],

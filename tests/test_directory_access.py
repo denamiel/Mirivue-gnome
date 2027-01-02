@@ -3,6 +3,7 @@ import os
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 import gi
@@ -12,6 +13,7 @@ from gi.repository import Adw, Gtk, Gio, GLib
 from mirivue_gtk4.app import MirivueWindow
 from mirivue_gtk4.backend import State
 from mirivue_gtk4.i18n import tr
+from mirivue_gtk4 import admin_access
 
 
 def until(condition, seconds=10):
@@ -129,3 +131,64 @@ class DirectoryAccessTests(unittest.TestCase):
               and pane.store.get_n_items() == 1)
         self.assertIsNone(pane.directory_error)
         self.assertEqual(pane.store.get_item(0).name, 'visible.txt')
+
+    def test_native_handoff_requires_explicit_confirmation_and_current_denial(self):
+        pane = self.window.active
+        with patch.object(admin_access, 'available', return_value=True), patch.object(admin_access, 'launch') as launch:
+            pane.open(self.denied)
+            self.assert_denied(pane)
+            self.assertEqual(pane.directory_banner.get_button_label(), tr('Ouvrir dans Fichiers (administrateur)'))
+            launch.assert_not_called()
+            dialog = pane.open_admin_external()
+            self.assertEqual(dialog.get_default_response(), 'cancel')
+            self.assertEqual(dialog.get_close_response(), 'cancel')
+            dialog.response('cancel')
+            launch.assert_not_called()
+            dialog = pane.open_admin_external()
+            dialog.response('open')
+            launch.assert_called_once_with(self.denied)
+            self.assert_denied(pane)
+            self.assertIsNone(pane.remote_file)
+            self.assertFalse(any(admin_access.is_admin_uri(str(value)) for value in pane.history))
+            launch.reset_mock()
+            dialog = pane.open_admin_external()
+            pane.open(self.empty)
+            self.assert_empty(pane)
+            dialog.response('open')
+            launch.assert_not_called()
+            self.assertIsNone(pane.directory_admin_candidate)
+            self.assertFalse(pane.directory_banner.get_button_label())
+
+    def test_admin_uri_not_mounted_or_transferred_by_regular_navigation(self):
+        pane = self.window.active
+        blocked = Gio.File.new_for_uri('admin:///root')
+        original = pane.folder
+        generation = pane.generation
+        with patch.object(admin_access, 'launch') as launch:
+            self.window.navigate_file(pane, blocked)
+            self.window.open_gio_location(blocked, pane)
+            pane.open_remote(blocked)
+            self.assertIsNone(self.window.new_tab(blocked))
+            self.assertIsNone(self.window.gio_transfer([blocked], Gio.File.new_for_path(str(self.empty))))
+            self.assertIsNone(self.window.gio_transfer([Gio.File.new_for_path(str(self.visible))], blocked))
+            launch.assert_not_called()
+        self.assertEqual(pane.folder, original)
+        self.assertEqual(pane.generation, generation)
+        self.assertIsNone(pane.remote_file)
+
+
+class AdminUriTests(unittest.TestCase):
+    def test_uri_escaping_and_local_path(self):
+        from urllib.parse import unquote
+        folder = Path('/tmp/Dossier #?%é')
+        uri = admin_access.command_for(folder)
+        self.assertTrue(uri.startswith('admin:///'))
+        self.assertIn('%23', uri)
+        self.assertIn('%3F', uri)
+        self.assertIn('%25', uri)
+        self.assertEqual(unquote(uri[len('admin://'):]), str(folder))
+        self.assertTrue(admin_access.is_admin_uri(uri))
+        self.assertTrue(admin_access.is_admin_uri('ADMIN:///root'))
+        self.assertFalse(admin_access.is_admin_uri('sftp://server/admin'))
+        with self.assertRaises(ValueError):
+            admin_access.command_for(Path('relative'))
