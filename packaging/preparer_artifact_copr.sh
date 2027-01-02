@@ -17,6 +17,7 @@ docker run --rm --volume "$src:/src:ro" --volume "$out:/out" \
     -e "TESTED_COMMIT=$tested" -e "GITHUB_RUN_ID=$run" fedora:45 \
     bash -euc 'dnf -y install rpm-build cpio git make python3 gnupg2;
       git config --global --add safe.directory /src;
+      git config --global --add safe.directory /src/.git;
       git clone --no-hardlinks --no-checkout /src /tmp/checkout;
       cd /tmp/checkout;
       git checkout --detach "$TESTED_COMMIT";

@@ -72,7 +72,7 @@ def check_rpm(path, db, package, version, release, arch):
     if not re.search(r'signature.*key fingerprint: '+ FINGERPRINT.lower() + r':\s*OK', signatures, re.I):
         raise ValueError('RPM signature absent or unexpected')
     # Only inspect header after a successful signature check and exact key.
-    fields = checked_output(['rpm','-qp','--qf','%{NAME}\t%{VERSION}\t%{RELEASE}\t%{ARCH}\t%{EPOCHNUM}\t%{SOURCERPM}\t%{SOURCEPACKAGE}',str(path)]).strip().split('\t')
+    fields = checked_output(['rpm','--dbpath',str(db),'-qp','--qf','%{NAME}\t%{VERSION}\t%{RELEASE}\t%{ARCH}\t%{EPOCHNUM}\t%{SOURCERPM}\t%{SOURCEPACKAGE}',str(path)]).strip().split('\t')
     if len(fields) != 7 or fields[:3] != [package,version,release] or fields[4] != '0':
         raise ValueError(f'Unexpected signed RPM identity: {fields}')
     if arch == 'src':
