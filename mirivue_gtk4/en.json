@@ -1,4 +1,6 @@
 {
+  "Lecture du dossier impossible": "Unable to read this folder",
+  "Autorisation requise": "Authorization required",
   "Dossier personnel": "Home Folder",
   "Favoris": "Starred",
   "Système de fichiers": "File System",
